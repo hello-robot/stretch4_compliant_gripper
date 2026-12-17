@@ -414,9 +414,13 @@ def load_camera_calibration(path):
     return calibration
 
 
+def describe_exposure(exposure_us, iso):
+    return 'auto' if exposure_us is None else f'manual {exposure_us} us, ISO {iso}'
+
+
 def main(use_remote_computer, wrist_camera_side, head_camera_sides,
          wrist_image_size, head_image_size, wrist_compress, head_compress, wrist_fps, head_fps, oak_buffer_size,
-         camera_calibration_path=None, exposure_us=None, iso=None):
+         camera_calibration_path=None, wrist_exposure_us=None, wrist_iso=None, head_exposure_us=None, head_iso=None):
     print("Starting Robot Client...")
     robot = rc.RobotClient()
     robot.startup()
@@ -428,29 +432,30 @@ def main(use_remote_computer, wrist_camera_side, head_camera_sides,
 
     wrist_camera = None
     head_camera = None
-    exposure_text = 'auto' if exposure_us is None else f'manual {exposure_us} us, ISO {iso}'
+    wrist_exposure_text = describe_exposure(wrist_exposure_us, wrist_iso)
+    head_exposure_text = describe_exposure(head_exposure_us, head_iso)
     try:
-        print(f"Initializing Wrist Camera Stream (Camera: {wrist_camera_side}, Size: {wrist_image_size}, FPS: {wrist_fps}, Compress: {wrist_compress}, Exposure: {exposure_text})...")
+        print(f"Initializing Wrist Camera Stream (Camera: {wrist_camera_side}, Size: {wrist_image_size}, FPS: {wrist_fps}, Compress: {wrist_compress}, Exposure: {wrist_exposure_text})...")
         wrist_camera = WristCameraStream(
             camera_name=wrist_camera_side,
             fps=wrist_fps,
             image_size=wrist_image_size,
             compress=wrist_compress,
             buffer_size=oak_buffer_size,
-            exposure_us=exposure_us,
-            iso=iso
+            exposure_us=wrist_exposure_us,
+            iso=wrist_iso
         )
 
         head_cameras_text = ','.join(head_camera_sides)
-        print(f"Initializing Head Camera Stream (Camera: {head_cameras_text}, Size: {head_image_size}, FPS: {head_fps}, Compress: {head_compress}, Exposure: {exposure_text})...")
+        print(f"Initializing Head Camera Stream (Camera: {head_cameras_text}, Size: {head_image_size}, FPS: {head_fps}, Compress: {head_compress}, Exposure: {head_exposure_text})...")
         head_camera = HeadCameraStream(
             camera_names=head_camera_sides,
             fps=head_fps,
             image_size=head_image_size,
             compress=head_compress,
             buffer_size=oak_buffer_size,
-            exposure_us=exposure_us,
-            iso=iso
+            exposure_us=head_exposure_us,
+            iso=head_iso
         )
         head_camera.start()
 
@@ -613,16 +618,6 @@ if __name__ == '__main__':
                              '$HELLO_FLEET_PATH/$HELLO_FLEET_ID/calibration_cameras/calibration_rgb_head_camera.yaml')
     parser.add_argument('--oak_buffer_size', type=int, default=1, help='Camera buffer size on both Luxonis devices (stretch4_body RGBCameraConfig.buffer_size). Default 1 to minimize latency.')
 
-    # Exposure Options
-    exposure_group = parser.add_argument_group('Exposure Options (applied to both wrist and head cameras)')
-    exposure_group.add_argument('--exposure_us', type=int, default=None,
-                                help='Manual exposure time in microseconds (1-33000) instead of auto exposure.\n'
-                                     'Lower it when bright objects saturate to white, e.g. start around 4000 and\n'
-                                     'adjust. Must be shorter than the frame period (33333 us at 30 fps).')
-    exposure_group.add_argument('--iso', type=int, default=100,
-                                help='Sensor sensitivity (ISO 100-1600) used with --exposure_us. Raise it if the\n'
-                                     'image gets too dark at a short exposure. Default: 100.')
-
     # Wrist Camera Options
     wrist_group = parser.add_argument_group('Wrist Camera Options')
     wrist_group.add_argument('--wrist_camera', choices=['left', 'right'], default='right',
@@ -633,6 +628,13 @@ if __name__ == '__main__':
                              help='Framerate (FPS) for the wrist camera. If not specified, automatically selected based on resolution and compression.')
     wrist_group.add_argument('--disable_wrist_compression', '--disable_compression', dest='disable_wrist_compression', action='store_true',
                              help='Disable MJPEG compression for the wrist camera. Sends uncompressed NV12 frames.')
+    wrist_group.add_argument('--wrist_exposure_us', type=int, default=None,
+                             help='Manual exposure time in microseconds (1-33000) for the wrist camera, instead of\n'
+                                  'auto exposure. Lower it when bright objects saturate to white, e.g. start around\n'
+                                  '4000 and adjust. Must be shorter than the frame period (33333 us at 30 fps).')
+    wrist_group.add_argument('--wrist_iso', type=int, default=100,
+                             help='Sensor sensitivity (ISO 100-1600) used with --wrist_exposure_us. Raise it if the\n'
+                                  'image gets too dark at a short exposure. Default: 100.')
 
     # Head Camera Options
     head_group = parser.add_argument_group('Head Camera Options')
@@ -646,6 +648,12 @@ if __name__ == '__main__':
                             help='Framerate (FPS) for the head camera. If not specified, automatically selected based on resolution and compression (default: 30 fps).')
     head_group.add_argument('--disable_head_compression', action='store_true',
                             help='Disable MJPEG compression for the head camera. Sends uncompressed NV12 frames.')
+    head_group.add_argument('--head_exposure_us', type=int, default=None,
+                            help='Manual exposure time in microseconds (1-33000) for the head left/right fisheye\n'
+                                 'cameras, instead of auto exposure. Lower it when bright objects saturate to\n'
+                                 'white, e.g. start around 4000 and adjust. Must be shorter than the frame period.')
+    head_group.add_argument('--head_iso', type=int, default=100,
+                            help='Sensor sensitivity (ISO 100-1600) used with --head_exposure_us. Default: 100.')
 
     args = parser.parse_args()
 
@@ -677,16 +685,18 @@ if __name__ == '__main__':
     head_fps = args.head_fps if args.head_fps is not None else get_default_head_fps(args.head_resolution, head_compress)
 
     # Process Exposure Options
-    if args.exposure_us is not None:
-        if not 1 <= args.exposure_us <= 33000:
-            print(f"Error: Invalid exposure '{args.exposure_us}' us. Must be between 1 and 33000.")
+    for name, exposure_us, iso, fps in (('wrist', args.wrist_exposure_us, args.wrist_iso, wrist_fps),
+                                        ('head', args.head_exposure_us, args.head_iso, head_fps)):
+        if exposure_us is None:
+            continue
+        if not 1 <= exposure_us <= 33000:
+            print(f"Error: Invalid {name} exposure '{exposure_us}' us. Must be between 1 and 33000.")
             sys.exit(1)
-        if not 100 <= args.iso <= 1600:
-            print(f"Error: Invalid ISO '{args.iso}'. Must be between 100 and 1600.")
+        if not 100 <= iso <= 1600:
+            print(f"Error: Invalid {name} ISO '{iso}'. Must be between 100 and 1600.")
             sys.exit(1)
-        for name, fps in (('wrist', wrist_fps), ('head', head_fps)):
-            if args.exposure_us > 1e6 / fps:
-                print(f"Warning: an exposure of {args.exposure_us} us is longer than a {name} camera frame at {fps} fps; its frame rate will drop.")
+        if exposure_us > 1e6 / fps:
+            print(f"Warning: a {name} exposure of {exposure_us} us is longer than a frame at {fps} fps; its frame rate will drop.")
 
     main(
         use_remote_computer=args.remote,
@@ -700,6 +710,8 @@ if __name__ == '__main__':
         head_fps=head_fps,
         oak_buffer_size=args.oak_buffer_size,
         camera_calibration_path=args.camera_calibration or cu.get_default_camera_calibration_path(),
-        exposure_us=args.exposure_us,
-        iso=args.iso
+        wrist_exposure_us=args.wrist_exposure_us,
+        wrist_iso=args.wrist_iso,
+        head_exposure_us=args.head_exposure_us,
+        head_iso=args.head_iso
     )
