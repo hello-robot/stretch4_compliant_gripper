@@ -19,7 +19,6 @@ def main():
     parser.add_argument('--disable_flipped_wrist', action='store_true', help='Disable the flipped wrist configuration.')
     nu.add_network_args(parser, ports=['cmd'], connect_to='remote_computer')
     args = parser.parse_args()
-    nu.check_network_args(parser, args)
 
     robot, ikin, accel_vel_dict = teleop_config.initialize_teleop_hardware(args)
 
@@ -48,7 +47,7 @@ def main():
     socket.setsockopt(zmq.RCVHWM, 1)
     socket.setsockopt(zmq.CONFLATE, 1)
     
-    address = nu.connect_address(args.remote, args.remote_computer_ip, args.cmd_port)
+    address = nu.connect_address(args.remote_computer_ip, args.cmd_port)
     print(f"Connecting ZMQ Subscriber to {address}")
     socket.connect(address)
     

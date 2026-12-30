@@ -360,7 +360,6 @@ def main():
     vu.add_display_scale_argument(parser)
     nu.add_network_args(parser, ports=['images'], connect_to='robot')
     args = parser.parse_args()
-    nu.check_network_args(parser, args)
 
     if args.model is None:
         args.model = cu.get_default_model_path()
@@ -397,7 +396,7 @@ def main():
     socket.setsockopt(zmq.RCVHWM, 1)
     socket.setsockopt(zmq.CONFLATE, 1)
     
-    address = nu.connect_address(args.remote, args.robot_ip, args.images_port)
+    address = nu.connect_address(args.robot_ip, args.images_port)
     print(f"Connecting ZMQ Subscriber to {address}")
     socket.connect(address)
 

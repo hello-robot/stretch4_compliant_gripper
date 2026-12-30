@@ -282,9 +282,9 @@ def convert_imu_packet_to_dict(pkt, reference_cam_timestamp=None):
         },
         'camera_frame': {
             'linear_acceleration': {'x': float(a_c[0]), 'y': float(a_c[1]), 'z': float(a_c[2])} if a_c is not None else None,
-            'gravity': {'x': float(gx_c) if 'gx_c' in locals() and gx_c is not None else (float(grav_c[0]) if grav_c is not None else None),
-                        'y': float(gy_c) if 'gy_c' in locals() and gy_c is not None else (float(grav_c[1]) if grav_c is not None else None),
-                        'z': float(gz_c) if 'gz_c' in locals() and gz_c is not None else (float(grav_c[2]) if grav_c is not None else None)},
+            'gravity': {'x': float(grav_c[0]) if grav_c is not None else None,
+                        'y': float(grav_c[1]) if grav_c is not None else None,
+                        'z': float(grav_c[2]) if grav_c is not None else None},
             'gyroscope': {'x': float(g_c[0]), 'y': float(g_c[1]), 'z': float(g_c[2])} if g_c is not None else None,
             'magnetic_field': {'x': float(m_c[0]), 'y': float(m_c[1]), 'z': float(m_c[2])} if m_c is not None else None,
             'rotation': {

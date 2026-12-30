@@ -79,7 +79,7 @@ def main():
     socket.setsockopt(zmq.CONFLATE, 1)
 
     # Use local gripper and joints port
-    address = nu.connect_address(False, None, args.images_port)
+    address = nu.connect_address(None, args.images_port)
     print(f"Connecting ZMQ Subscriber to {address}")
     socket.connect(address)
     

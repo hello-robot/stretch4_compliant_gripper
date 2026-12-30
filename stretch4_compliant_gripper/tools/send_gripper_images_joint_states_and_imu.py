@@ -199,10 +199,10 @@ class IMUPoller:
             return copy.deepcopy(self.latest_measurement)
 
 
-def run(use_remote_computer, device_id, center_device_id, use_gripper, use_center,
+def run(device_id, center_device_id, use_gripper, use_center,
          image_size, compress, auto_fps, oak_buffer_size, imu_accel_sensor,
          imu_rotation_sensor, imu_rate, disable_fast_telemetry,
-         images_port=nu.DEFAULT_IMAGES_PORT, telemetry_port=nu.DEFAULT_TELEMETRY_PORT, network_debug=False):
+         remote=False, images_port=nu.DEFAULT_IMAGES_PORT, telemetry_port=nu.DEFAULT_TELEMETRY_PORT, network_debug=False):
     
     print("Starting Robot Client...")
     robot = rc.RobotClient()
@@ -223,7 +223,7 @@ def run(use_remote_computer, device_id, center_device_id, use_gripper, use_cente
         socket_sync.setsockopt(zmq.SNDHWM, 1)
         socket_sync.setsockopt(zmq.RCVHWM, 1)
         
-        sync_address = nu.bind_address(use_remote_computer, images_port)
+        sync_address = nu.bind_address(remote, images_port)
         print(f"Binding Tier 2 (Visual-Inertial-Kinematic) Publisher to {sync_address}")
         socket_sync.bind(sync_address)
         
@@ -233,7 +233,7 @@ def run(use_remote_computer, device_id, center_device_id, use_gripper, use_cente
             socket_fast = context.socket(zmq.PUB)
             socket_fast.setsockopt(zmq.SNDHWM, 1)
             socket_fast.setsockopt(zmq.RCVHWM, 1)
-            fast_address = nu.bind_address(use_remote_computer, telemetry_port)
+            fast_address = nu.bind_address(remote, telemetry_port)
             print(f"Binding Tier 1 (Low-Latency Telemetry) Publisher to {fast_address}")
             socket_fast.bind(fast_address)
             
@@ -390,11 +390,8 @@ def main():
     add_imu_args(parser)
     nu.add_network_args(parser, ports=['images', 'telemetry'])
     args = parser.parse_args()
-    nu.check_network_args(parser, args)
 
     image_size, auto_fps = process_camera_args(args)
-
-    use_remote_computer = args.remote
     use_both = args.both
     use_center = args.center or use_both
     use_gripper = not args.center or use_both
@@ -407,7 +404,6 @@ def main():
             center_device_id = device_id
 
     run(
-        use_remote_computer=use_remote_computer,
         device_id=device_id,
         center_device_id=center_device_id,
         use_gripper=use_gripper,
@@ -422,7 +418,8 @@ def main():
         disable_fast_telemetry=args.disable_fast_telemetry,
         images_port=args.images_port,
         telemetry_port=args.telemetry_port,
-        network_debug=args.network_debug
+        network_debug=args.network_debug,
+        remote=args.remote
     )
 
 

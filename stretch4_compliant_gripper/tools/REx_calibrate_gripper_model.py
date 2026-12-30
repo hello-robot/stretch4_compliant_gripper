@@ -70,7 +70,7 @@ def wait_for_stream(sender, images_port, log_path, timeout_s):
     socket = context.socket(zmq.SUB)
     socket.setsockopt(zmq.SUBSCRIBE, b'')
     socket.setsockopt(zmq.CONFLATE, 1)
-    socket.connect(nu.connect_address(False, None, images_port))
+    socket.connect(nu.connect_address(None, images_port))
     try:
         deadline = time.time() + timeout_s
         while time.time() < deadline:

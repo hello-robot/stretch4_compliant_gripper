@@ -85,13 +85,13 @@ Install the following dependencies in the virtual environment associated with th
 
 ### Network Configuration
 
-By default, every command talks over `127.0.0.1`, so senders and receivers run on the same machine. To use a remote machine connected to the robot, pass networking options on the command line:
+By default, every command talks over `127.0.0.1`, so senders and receivers run on the same machine. A command that sends data opens a port and waits for receivers to connect to it; a command that receives data connects to the sender's machine. To use a remote machine connected to the robot:
 
 | Option | Meaning |
 |---|---|
-| `-r`, `--remote` | For commands that send (`stretch_send_*`): listen on all interfaces so a remote computer can connect, instead of only on `127.0.0.1`. |
-| `--robot_ip IP` | For commands that connect to the robot (`stretch_recv_*` image receivers, `stretch_estimate_fingertip_loads`, `stretch_visualize_fingertip_depth_range`, `stretch_demo_imu_bump_sound`): connect to the robot at this IP instead of `127.0.0.1`. No `--remote` needed. |
-| `--remote_computer_ip IP` | For `stretch_recv_and_execute_gripper_commands`, which connects to the gamepad sender: connect to the remote computer at this IP instead of `127.0.0.1`. No `--remote` needed. |
+| `-r`, `--remote` | For commands that send (`stretch_send_*`): listen on all network interfaces so a remote computer can connect, instead of only on `127.0.0.1`. |
+| `--robot_ip IP` | For commands that connect to the robot (`stretch_recv_*` image receivers, `stretch_estimate_fingertip_loads`, `stretch_visualize_fingertip_depth_range`, `stretch_demo_imu_bump_sound`): IP address of the robot, instead of `127.0.0.1`. |
+| `--remote_computer_ip IP` | For `stretch_recv_and_execute_gripper_commands`, which connects to the gamepad sender: IP address of the remote computer, instead of `127.0.0.1`. |
 | `--images_port`, `--telemetry_port`, `--cmd_port` | Ports for the image/joint state stream (default 4409), fast IMU telemetry (default 4410), and gripper commands (default 4407). Use the same values on both machines. |
 | `--network_debug` | Print the active network interfaces at startup. |
 
