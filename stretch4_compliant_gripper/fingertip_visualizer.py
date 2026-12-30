@@ -2,8 +2,8 @@ import yaml
 import numpy as np
 from scipy.interpolate import BSpline
 from scipy.spatial.transform import Rotation
-from stretch4_gripper_modeling_and_control.aruco_to_fingertips import ArucoToFingertips
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
+from stretch4_compliant_gripper.aruco_to_fingertips import ArucoToFingertips
+from stretch4_compliant_gripper import gripper_utils as gu
 
 class FingertipVisualizer:
     def __init__(self, model_path, check_gripper=True):

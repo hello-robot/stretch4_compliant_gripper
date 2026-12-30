@@ -15,9 +15,9 @@ from stretch4_body.subsystem.cameras.adapters.luxonis_camera_adapter import Luxo
 from stretch4_body.subsystem.cameras.controllers.camera_pipeline_controller import RGBPipelineController
 from stretch4_body.subsystem.cameras.enums.rgb_camera import RGBCameras
 from stretch4_body.subsystem.cameras.models.camera_calibration import RGBCameraCalibration
-from stretch4_gripper_modeling_and_control import gripper_networking as gn
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
-from stretch4_gripper_modeling_and_control import calibration_utils as cu
+from stretch4_compliant_gripper import network_utils as nu
+from stretch4_compliant_gripper import gripper_utils as gu
+from stretch4_compliant_gripper import calibration_utils as cu
 
 
 # ==============================================================================
@@ -419,9 +419,10 @@ def describe_exposure(exposure_us, iso):
     return 'auto' if exposure_us is None else f'manual {exposure_us} us, ISO {iso}'
 
 
-def main(use_remote_computer, wrist_camera_side, head_camera_sides,
+def run(use_remote_computer, wrist_camera_side, head_camera_sides,
          wrist_image_size, head_image_size, wrist_compress, head_compress, wrist_fps, head_fps, oak_buffer_size,
-         camera_calibration_path=None, wrist_exposure_us=None, wrist_iso=None, head_exposure_us=None, head_iso=None):
+         camera_calibration_path=None, wrist_exposure_us=None, wrist_iso=None, head_exposure_us=None, head_iso=None,
+         images_port=nu.DEFAULT_IMAGES_PORT, network_debug=False):
     print("Starting Robot Client...")
     robot = rc.RobotClient()
     robot.startup()
@@ -465,14 +466,11 @@ def main(use_remote_computer, wrist_camera_side, head_camera_sides,
         socket.setsockopt(zmq.SNDHWM, 1)
         socket.setsockopt(zmq.RCVHWM, 1)
         
-        if use_remote_computer:
-            address = 'tcp://*:' + str(gn.gripper_and_joints_port)
-        else:
-            address = 'tcp://127.0.0.1:' + str(gn.gripper_and_joints_port)
+        address = nu.bind_address(use_remote_computer, images_port)
             
         print(f"Binding ZMQ Publisher to {address}")
         socket.bind(address)
-        gn.print_network_info()
+        nu.print_network_info(ports=[images_port], debug=network_debug)
 
         wrist_M, wrist_D = wrist_camera.get_intrinsics()
         head_intrinsics = {side: head_camera.get_intrinsics(side) for side in head_camera_sides}
@@ -611,14 +609,13 @@ def main(use_remote_computer, wrist_camera_side, head_camera_sides,
 # CLI ARGUMENT PARSING
 # ==============================================================================
 
-if __name__ == '__main__':
+def main():
     parser = argparse.ArgumentParser(
         prog='Send Gripper and Head Images with Joint States',
         description='Broadcast synchronized wrist camera, head fisheye camera, and joint states via ZMQ for VLA control.',
         formatter_class=argparse.RawTextHelpFormatter
     )
 
-    parser.add_argument('-r', '--remote', action='store_true', help='Allow a remote computer to receive data. Configure gripper_networking.py first.')
     parser.add_argument('--camera_calibration', type=str, default=None,
                         help='Camera calibration YAML to send to receivers under "camera_calibration". Default:\n'
                              '$HELLO_FLEET_PATH/$HELLO_FLEET_ID/calibration_cameras/calibration_rgb_head_camera.yaml')
@@ -661,7 +658,9 @@ if __name__ == '__main__':
     head_group.add_argument('--head_iso', type=int, default=100,
                             help='Sensor sensitivity (ISO 100-1600) used with --head_exposure_us. Default: 100.')
 
+    nu.add_network_args(parser, ports=['images'])
     args = parser.parse_args()
+    nu.check_network_args(parser, args)
 
     # Process Wrist Options
     if args.wrist_resolution not in WRIST_RES_MAP:
@@ -704,7 +703,7 @@ if __name__ == '__main__':
         if exposure_us > 1e6 / fps:
             print(f"Warning: a {name} exposure of {exposure_us} us is longer than a frame at {fps} fps; its frame rate will drop.")
 
-    main(
+    run(
         use_remote_computer=args.remote,
         wrist_camera_side=args.wrist_camera,
         head_camera_sides=head_camera_sides,
@@ -719,5 +718,11 @@ if __name__ == '__main__':
         wrist_exposure_us=args.wrist_exposure_us,
         wrist_iso=args.wrist_iso,
         head_exposure_us=args.head_exposure_us,
-        head_iso=args.head_iso
+        head_iso=args.head_iso,
+        images_port=args.images_port,
+        network_debug=args.network_debug
     )
+
+
+if __name__ == '__main__':
+    main()

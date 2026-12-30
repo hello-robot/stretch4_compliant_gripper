@@ -3,7 +3,7 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "stretch4_gripper_modeling_and_control"
+name = "hello-robot-stretch4-compliant-gripper"
 version = "0.1.0"
 description = "Methods for visually and kinematically estimating the poses of the robot’s fingertips."
 readme = "README.md"
@@ -18,11 +18,41 @@ dependencies = [
     "hello-robot-stretch4-flying-gripper",
 ]
 
+[project.urls]
+Homepage = "https://github.com/hello-robot/stretch4_compliant_gripper"
+
+[project.scripts]
+# Robot side: publish gripper data / execute commands
+stretch_send_gripper_images_and_joint_states = "stretch4_compliant_gripper.tools.send_gripper_images_and_joint_states:main"
+stretch_send_gripper_images_joint_states_and_imu = "stretch4_compliant_gripper.tools.send_gripper_images_joint_states_and_imu:main"
+stretch_send_gripper_and_head_images_with_joint_states = "stretch4_compliant_gripper.tools.send_gripper_and_head_images_with_joint_states:main"
+stretch_recv_and_execute_gripper_commands = "stretch4_compliant_gripper.tools.recv_and_execute_gripper_commands:main"
+# Remote computer (or robot) side: receive gripper data / send commands
+stretch_recv_gripper_images_and_joint_states = "stretch4_compliant_gripper.tools.recv_gripper_images_and_joint_states:main"
+stretch_recv_gripper_images_joint_states_and_imu = "stretch4_compliant_gripper.tools.recv_gripper_images_joint_states_and_imu:main"
+stretch_recv_gripper_and_head_images_with_joint_states = "stretch4_compliant_gripper.tools.recv_gripper_and_head_images_with_joint_states:main"
+stretch_recv_and_detect_fingertips = "stretch4_compliant_gripper.tools.recv_and_detect_fingertips:main"
+stretch_send_gripper_commands = "stretch4_compliant_gripper.tools.send_gripper_commands:main"
+# Calibration
+stretch_capture_gripper_data = "stretch4_compliant_gripper.tools.capture_gripper_data:main"
+stretch_fit_fingertip_model = "stretch4_compliant_gripper.tools.fit_fingertip_model:main"
+stretch_fit_mirror_transforms = "stretch4_compliant_gripper.tools.fit_mirror_transforms:main"
+stretch_visualize_fingertip_model = "stretch4_compliant_gripper.tools.visualize_fingertip_model:main"
+stretch_create_model_video = "stretch4_compliant_gripper.tools.create_model_video:main"
+stretch_create_calibration_video = "stretch4_compliant_gripper.tools.create_calibration_video:main"
+stretch_sync_calibration_models = "stretch4_compliant_gripper.tools.sync_calibration_models:main"
+stretch_generate_minimal_urdf = "stretch4_compliant_gripper.tools.generate_minimal_urdf:main"
+# Fingertip perception and demos
+stretch_visualize_fingertip_depth_range = "stretch4_compliant_gripper.tools.visualize_fingertip_depth_range:main"
+stretch_estimate_fingertip_loads = "stretch4_compliant_gripper.tools.estimate_fingertip_loads:main"
+stretch_demo_imu_bump_sound = "stretch4_compliant_gripper.tools.demo_imu_bump_sound:main"
+
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["."]
+include = ["stretch4_compliant_gripper*"]
 
 [tool.setuptools.package-data]
-stretch4_gripper_modeling_and_control = ["*.urdf"]
+stretch4_compliant_gripper = ["*.urdf", "sounds/*.wav"]
 
 [tool.uv.sources]
 hello-robot-stretch4-body = { workspace = true }

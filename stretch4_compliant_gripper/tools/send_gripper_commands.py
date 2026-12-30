@@ -6,12 +6,13 @@ import numpy as np
 import zmq
 
 from stretch4_flying_gripper.gamepad_mapper import GamepadMapper
-from stretch4_gripper_modeling_and_control import gripper_networking as gn
+from stretch4_compliant_gripper import network_utils as nu
 
 def main():
     parser = argparse.ArgumentParser(description='Send Gripper-centric Commands via ZMQ')
-    parser.add_argument('-r', '--remote', action='store_true', help='Use this argument when allowing a remote computer to receive commands. Configure gripper_networking.py first.')
+    nu.add_network_args(parser, ports=['cmd'])
     args = parser.parse_args()
+    nu.check_network_args(parser, args)
 
     print("Initializing Gamepad Mapper...")
     try:
@@ -25,15 +26,11 @@ def main():
     socket.setsockopt(zmq.SNDHWM, 1)
     socket.setsockopt(zmq.RCVHWM, 1)
     
-    if args.remote:
-        address = 'tcp://*:' + str(gn.gripper_cmd_port)
-    else:
-        address = 'tcp://127.0.0.1:' + str(gn.gripper_cmd_port)
-        
+    address = nu.bind_address(args.remote, args.cmd_port)
     print(f"Binding ZMQ Publisher to {address}")
     socket.bind(address)
     
-    gn.print_network_info()
+    nu.print_network_info(ports=[args.cmd_port], debug=args.network_debug)
 
     control_mode = 1
     hz = 30.0

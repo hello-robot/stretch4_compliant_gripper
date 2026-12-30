@@ -1,6 +1,6 @@
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
-from stretch4_gripper_modeling_and_control.aruco_to_fingertips import suctioncup_radius
+from stretch4_compliant_gripper.aruco_to_fingertips import suctioncup_radius
 
 class SweptVolumeModel:
     def __init__(self, kinematic_model, side, start_cfg, end_cfg):

@@ -10,15 +10,16 @@ import stretch4_body.robot.robot as rb
 from stretch4_body.core.robot_params import RobotParams
 
 from stretch4_flying_gripper.kinematic_controller import KinematicController
-from stretch4_gripper_modeling_and_control import gripper_networking as gn
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
+from stretch4_compliant_gripper import network_utils as nu
+from stretch4_compliant_gripper import gripper_utils as gu
 from stretch4_flying_gripper import teleop_config
 
 def main():
     parser = teleop_config.get_base_parser('Receive and Execute Gripper Commands for Stretch')
-    parser.add_argument('-r', '--remote', action='store_true', help='Use this argument when running the code on a remote computer. Configure gripper_networking.py first.') 
     parser.add_argument('--disable_flipped_wrist', action='store_true', help='Disable the flipped wrist configuration.')
+    nu.add_network_args(parser, ports=['cmd'], connect_to='remote_computer')
     args = parser.parse_args()
+    nu.check_network_args(parser, args)
 
     robot, ikin, accel_vel_dict = teleop_config.initialize_teleop_hardware(args)
 
@@ -47,15 +48,11 @@ def main():
     socket.setsockopt(zmq.RCVHWM, 1)
     socket.setsockopt(zmq.CONFLATE, 1)
     
-    if args.remote:
-        address = 'tcp://' + gn.remote_computer_ip + ':' + str(gn.gripper_cmd_port)
-    else:
-        address = 'tcp://127.0.0.1:' + str(gn.gripper_cmd_port)
-        
+    address = nu.connect_address(args.remote, args.remote_computer_ip, args.cmd_port)
     print(f"Connecting ZMQ Subscriber to {address}")
     socket.connect(address)
     
-    gn.print_network_info()
+    nu.print_network_info(ports=[args.cmd_port], debug=args.network_debug)
     
     control_mode = 1
     hz = 30.0

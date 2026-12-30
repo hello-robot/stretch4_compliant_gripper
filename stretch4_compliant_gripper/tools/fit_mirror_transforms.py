@@ -10,13 +10,8 @@ import numpy as np
 import scipy.optimize as opt
 from scipy.spatial.transform import Rotation
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-try:
-    from visualize_fingertip_model import FingertipVisualizer
-    from stretch4_gripper_modeling_and_control import calibration_utils as cu
-except ImportError:
-    print("Error: visualize_fingertip_model.py not found. Are you running this in the correct directory?")
-    sys.exit(1)
+from stretch4_compliant_gripper.fingertip_visualizer import FingertipVisualizer
+from stretch4_compliant_gripper import calibration_utils as cu
 
 def matrix_from_se3_params(params):
     # params: [tx, ty, tz, rx, ry, rz]

@@ -20,12 +20,12 @@ import numpy as np
 import copy
 
 import stretch4_body.robot.robot_client as rc
-from stretch4_gripper_modeling_and_control.gripper_camera import (
+from stretch4_compliant_gripper.gripper_camera import (
     GripperCamera, add_camera_args, process_camera_args, add_imu_args
 )
-from stretch4_gripper_modeling_and_control import gripper_networking as gn
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
-from stretch4_gripper_modeling_and_control import telemetry_utils as tu
+from stretch4_compliant_gripper import network_utils as nu
+from stretch4_compliant_gripper import gripper_utils as gu
+from stretch4_compliant_gripper import telemetry_utils as tu
 
 
 class RobotStatePoller:
@@ -199,9 +199,10 @@ class IMUPoller:
             return copy.deepcopy(self.latest_measurement)
 
 
-def main(use_remote_computer, device_id, center_device_id, use_gripper, use_center,
+def run(use_remote_computer, device_id, center_device_id, use_gripper, use_center,
          image_size, compress, auto_fps, oak_buffer_size, imu_accel_sensor,
-         imu_rotation_sensor, imu_rate, disable_fast_telemetry):
+         imu_rotation_sensor, imu_rate, disable_fast_telemetry,
+         images_port=nu.DEFAULT_IMAGES_PORT, telemetry_port=nu.DEFAULT_TELEMETRY_PORT, network_debug=False):
     
     print("Starting Robot Client...")
     robot = rc.RobotClient()
@@ -222,8 +223,7 @@ def main(use_remote_computer, device_id, center_device_id, use_gripper, use_cent
         socket_sync.setsockopt(zmq.SNDHWM, 1)
         socket_sync.setsockopt(zmq.RCVHWM, 1)
         
-        host_bind = '*' if use_remote_computer else '127.0.0.1'
-        sync_address = f'tcp://{host_bind}:{gn.gripper_and_joints_port}'
+        sync_address = nu.bind_address(use_remote_computer, images_port)
         print(f"Binding Tier 2 (Visual-Inertial-Kinematic) Publisher to {sync_address}")
         socket_sync.bind(sync_address)
         
@@ -233,11 +233,12 @@ def main(use_remote_computer, device_id, center_device_id, use_gripper, use_cent
             socket_fast = context.socket(zmq.PUB)
             socket_fast.setsockopt(zmq.SNDHWM, 1)
             socket_fast.setsockopt(zmq.RCVHWM, 1)
-            fast_address = f'tcp://{host_bind}:{gn.gripper_telemetry_port}'
+            fast_address = nu.bind_address(use_remote_computer, telemetry_port)
             print(f"Binding Tier 1 (Low-Latency Telemetry) Publisher to {fast_address}")
             socket_fast.bind(fast_address)
             
-        gn.print_network_info()
+        nu.print_network_info(ports=[images_port] if disable_fast_telemetry else [images_port, telemetry_port],
+                              debug=network_debug)
 
         print(f"Initializing DepthAI pipeline with IMU:")
         print(f"  Gripper: {use_gripper}, Center: {use_center}, Size: {image_size}, FPS: {auto_fps}, Compress: {compress}")
@@ -369,13 +370,11 @@ def main(use_remote_computer, device_id, center_device_id, use_gripper, use_cent
         print("Stopped transmitting.")
 
 
-if __name__ == '__main__':
+def main():
     parser = argparse.ArgumentParser(
         prog='Send Synced Gripper Images, Joint States, and IMU',
         description='Send images, joint state histories, and high-rate 9-axis IMU measurements via ZMQ with low-latency support.'
     )
-    parser.add_argument('-r', '--remote', action='store_true',
-                        help='Use this argument when allowing a remote computer to receive streams. Configure gripper_networking.py first.')
     parser.add_argument("--device", type=str, default=None,
                         help="Camera device name or USB port (e.g., '3.4.3.1'). If not specified, automatically searches and uses cached device info.")
     parser.add_argument("--center_device", type=str, default=None,
@@ -385,11 +384,13 @@ if __name__ == '__main__':
     parser.add_argument('-b', '--both', action='store_true',
                         help='Use both the gripper and center RGB cameras.')
     parser.add_argument('--disable_fast_telemetry', action='store_true',
-                        help='Disable Tier 1 dedicated low-latency telemetry channel (Port 4410).')
+                        help='Disable Tier 1 dedicated low-latency telemetry channel (--telemetry_port).')
 
     add_camera_args(parser)
     add_imu_args(parser)
+    nu.add_network_args(parser, ports=['images', 'telemetry'])
     args = parser.parse_args()
+    nu.check_network_args(parser, args)
 
     image_size, auto_fps = process_camera_args(args)
 
@@ -405,7 +406,7 @@ if __name__ == '__main__':
         if args.device and not args.center_device:
             center_device_id = device_id
 
-    main(
+    run(
         use_remote_computer=use_remote_computer,
         device_id=device_id,
         center_device_id=center_device_id,
@@ -418,5 +419,12 @@ if __name__ == '__main__':
         imu_accel_sensor=args.imu_accel_sensor,
         imu_rotation_sensor=args.imu_rotation_sensor,
         imu_rate=args.imu_rate,
-        disable_fast_telemetry=args.disable_fast_telemetry
+        disable_fast_telemetry=args.disable_fast_telemetry,
+        images_port=args.images_port,
+        telemetry_port=args.telemetry_port,
+        network_debug=args.network_debug
     )
+
+
+if __name__ == '__main__':
+    main()

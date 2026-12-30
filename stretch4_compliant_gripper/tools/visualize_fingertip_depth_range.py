@@ -5,15 +5,16 @@ import cv2
 import zmq
 import numpy as np
 
-from stretch4_gripper_modeling_and_control import gripper_networking as gn
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
-from recv_and_detect_fingertips import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args, find_closest_joint_state
-from stretch4_gripper_modeling_and_control import aruco_to_fingertips as af
-from stretch4_gripper_modeling_and_control.aruco_config import ArucoConfig
-from stretch4_gripper_modeling_and_control import visualization_utils as vu
-from stretch4_gripper_modeling_and_control import calibration_utils as cu
+from stretch4_compliant_gripper import network_utils as nu
+from stretch4_compliant_gripper import gripper_utils as gu
+from stretch4_compliant_gripper.fingertip_detector import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
+from stretch4_compliant_gripper.tools.recv_and_detect_fingertips import find_closest_joint_state
+from stretch4_compliant_gripper import aruco_to_fingertips as af
+from stretch4_compliant_gripper.aruco_config import ArucoConfig
+from stretch4_compliant_gripper import visualization_utils as vu
+from stretch4_compliant_gripper import calibration_utils as cu
 
-def main(use_remote_computer, args, model_path=None, use_robot_state=False, bg_visibility=0.6, fg_amplification=0.5, 
+def run(use_remote_computer, args, model_path=None, use_robot_state=False, bg_visibility=0.6, fg_amplification=0.5, 
          display_scale=1.0, disable_suction_cups=False, swept_volume_to_pos=None, swept_volume_sampling_method='pos_pct', swept_volume_samples=30,
          swept_volume_mesh_visibility=1.0):
     if model_path is None:
@@ -21,7 +22,7 @@ def main(use_remote_computer, args, model_path=None, use_robot_state=False, bg_v
         
     validator = None
     if model_path is not None:
-        from stretch4_gripper_modeling_and_control import aruco_kinematic_validator as akv
+        from stretch4_compliant_gripper import aruco_kinematic_validator as akv
         print(f"Loading Kinematic Validator with model: {model_path}")
         validator = akv.ArucoKinematicValidator(model_path)
         
@@ -47,10 +48,7 @@ def main(use_remote_computer, args, model_path=None, use_robot_state=False, bg_v
     socket.setsockopt(zmq.RCVHWM, 1)
     socket.setsockopt(zmq.CONFLATE, 1)
     
-    if use_remote_computer:
-        address = 'tcp://' + gn.robot_ip + ':' + str(gn.gripper_and_joints_port)
-    else:
-        address = 'tcp://127.0.0.1:' + str(gn.gripper_and_joints_port)
+    address = nu.connect_address(use_remote_computer, args.robot_ip, args.images_port)
         
     print(f"Connecting ZMQ Subscriber to {address}")
     socket.connect(address)
@@ -108,8 +106,8 @@ def main(use_remote_computer, args, model_path=None, use_robot_state=False, bg_v
             has_valid_depth_range = False
             
             if swept_volume_to_pos is not None and validator is not None:
-                from stretch4_gripper_modeling_and_control.swept_volume_model import SweptVolumeModel
-                from stretch4_gripper_modeling_and_control import gripper_camera as gc
+                from stretch4_compliant_gripper.swept_volume_model import SweptVolumeModel
+                from stretch4_compliant_gripper import gripper_camera as gc
                 for f_side in ['left', 'right']:
                     if f_side in fingertips:
                         sv_model = SweptVolumeModel(validator.model, f_side, fingertips[f_side], swept_volume_to_pos)
@@ -210,8 +208,8 @@ def main(use_remote_computer, args, model_path=None, use_robot_state=False, bg_v
                 detector.aruco_to_fingertips.draw_fingertip_suction_cups(fingertips, segmented_rgb, scaled_camera_info)
 
             if swept_volume_to_pos is not None and validator is not None:
-                from stretch4_gripper_modeling_and_control.swept_volume_model import SweptVolumeModel
-                from stretch4_gripper_modeling_and_control import gripper_camera as gc
+                from stretch4_compliant_gripper.swept_volume_model import SweptVolumeModel
+                from stretch4_compliant_gripper import gripper_camera as gc
                 
                 overlay = segmented_rgb.copy()
                 draw_occurred = False
@@ -301,12 +299,11 @@ def main(use_remote_computer, args, model_path=None, use_robot_state=False, bg_v
             robot.stop()
         print("\nStopped receiving.")
 
-if __name__ == '__main__':
+def main():
     parser = argparse.ArgumentParser(
         prog='Visualize Fingertip Depth Range',
         description='Segments RGB image based on the depth range bounding the suction cup fingertip edges.'
     )
-    parser.add_argument('-r', '--remote', action='store_true', help='Use this argument when running the code on a remote computer. Configure gripper_networking.py first.') 
     add_fingertip_detector_args(parser)
     parser.add_argument('--model', type=str, default=None, help='Path to the model planar YAML file. Activates strict geometric validation against ArUco predictions. If not provided, defaults to the latest fleet calibration model.')
     parser.add_argument('--use_robot_state', action='store_true', help='Directly queries the physical stretch stretch_gripper pos_pct to further constrain geometric validation.')
@@ -318,8 +315,10 @@ if __name__ == '__main__':
     parser.add_argument('--swept_volume_samples', type=int, default=30, help='Number of uniform samples for the swept volume.')
     parser.add_argument('--swept_volume_mesh_visibility', type=float, default=1.0, help='Visibility of the swept volume wiremesh (0.0 means not visible, 1.0 means maximum visibility).')
     vu.add_display_scale_argument(parser)
+    nu.add_network_args(parser, ports=['images'], connect_to='robot')
 
     args = parser.parse_args()
+    nu.check_network_args(parser, args)
 
     if args.model is None:
         args.model = cu.get_default_model_path()
@@ -334,4 +333,8 @@ if __name__ == '__main__':
     swept_volume_samples = args.swept_volume_samples
     swept_volume_mesh_visibility = args.swept_volume_mesh_visibility
     
-    main(use_remote_computer, args, model_path=model_path, use_robot_state=use_robot_state, bg_visibility=args.bg_visibility, fg_amplification=args.fg_amplification, display_scale=args.display_scale, disable_suction_cups=args.disable_suction_cups, swept_volume_to_pos=swept_volume_to_pos, swept_volume_sampling_method=swept_volume_sampling_method, swept_volume_samples=swept_volume_samples, swept_volume_mesh_visibility=swept_volume_mesh_visibility)
+    run(use_remote_computer, args, model_path=model_path, use_robot_state=use_robot_state, bg_visibility=args.bg_visibility, fg_amplification=args.fg_amplification, display_scale=args.display_scale, disable_suction_cups=args.disable_suction_cups, swept_volume_to_pos=swept_volume_to_pos, swept_volume_sampling_method=swept_volume_sampling_method, swept_volume_samples=swept_volume_samples, swept_volume_mesh_visibility=swept_volume_mesh_visibility)
+
+
+if __name__ == '__main__':
+    main()

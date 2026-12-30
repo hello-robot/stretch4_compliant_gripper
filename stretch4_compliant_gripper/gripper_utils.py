@@ -226,7 +226,7 @@ def check_model_gripper(model_info, fitted_info, model_path=None, source=None):
            f"  Model calibrated on: {describe_gripper(model_info)}\n"
            f"  Robot has fitted:    {describe_gripper(fitted_info)}"
            + (f" (according to {source})" if source else "") + "\n"
-           f"  Recalibrate the gripper (capture_gripper_data.py, then fit_fingertip_model.py) "
+           f"  Recalibrate the gripper (stretch_capture_gripper_data, then stretch_fit_fingertip_model) "
            f"and sync the new model.")
     raise GripperModelMismatchError(msg)
 

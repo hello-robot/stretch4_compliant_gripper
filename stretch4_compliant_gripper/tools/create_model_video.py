@@ -9,11 +9,11 @@ import numpy as np
 import cv2
 import subprocess
 
-from visualize_fingertip_model import FingertipVisualizer
-from recv_and_detect_fingertips import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
-from stretch4_gripper_modeling_and_control import visualization_utils as vu
-from stretch4_gripper_modeling_and_control import calibration_utils as cu
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
+from stretch4_compliant_gripper.fingertip_visualizer import FingertipVisualizer
+from stretch4_compliant_gripper.fingertip_detector import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
+from stretch4_compliant_gripper import visualization_utils as vu
+from stretch4_compliant_gripper import calibration_utils as cu
+from stretch4_compliant_gripper import gripper_utils as gu
 
 def main():
     parser = argparse.ArgumentParser(description='Generate a video visualizing model predictions on raw calibration images.')

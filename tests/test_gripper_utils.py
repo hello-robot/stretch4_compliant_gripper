@@ -12,7 +12,7 @@ from unittest import mock
 
 import yaml
 
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
+from stretch4_compliant_gripper import gripper_utils as gu
 
 
 def sg4_params(v2):
@@ -111,8 +111,8 @@ class TestModelGripperGuard(unittest.TestCase):
     def test_model_load_on_v2_robot(self):
         with tempfile.TemporaryDirectory() as d, \
                 mock.patch.object(gu, 'get_fitted_gripper_info', return_value=self.v2):
-            from stretch4_gripper_modeling_and_control.fingertip_visualizer import FingertipVisualizer
-            from stretch4_gripper_modeling_and_control.aruco_kinematic_validator import ArucoKinematicValidator
+            from stretch4_compliant_gripper.fingertip_visualizer import FingertipVisualizer
+            from stretch4_compliant_gripper.aruco_kinematic_validator import ArucoKinematicValidator
             paths = {}
             for name, info in [('legacy', None), ('v1', self.v1), ('v2', self.v2), ('pjg', self.pjg)]:
                 paths[name] = os.path.join(d, f'{name}.yaml')
@@ -133,7 +133,7 @@ class TestModelGripperGuard(unittest.TestCase):
     def test_model_load_without_robot_params(self):
         with tempfile.TemporaryDirectory() as d, \
                 mock.patch.object(gu, 'get_fitted_gripper_info', return_value=None):
-            from stretch4_gripper_modeling_and_control.fingertip_visualizer import FingertipVisualizer
+            from stretch4_compliant_gripper.fingertip_visualizer import FingertipVisualizer
             path = os.path.join(d, 'legacy.yaml')
             write_model(path, None)
             # Without robot params, the stream check is what protects the model
