@@ -16,6 +16,7 @@ from stretch4_body.subsystem.cameras.controllers.camera_pipeline_controller impo
 from stretch4_body.subsystem.cameras.enums.rgb_camera import RGBCameras
 from stretch4_body.subsystem.cameras.models.camera_calibration import RGBCameraCalibration
 from stretch4_gripper_modeling_and_control import gripper_networking as gn
+from stretch4_gripper_modeling_and_control import gripper_utils as gu
 from stretch4_gripper_modeling_and_control import calibration_utils as cu
 
 
@@ -482,6 +483,10 @@ def main(use_remote_computer, wrist_camera_side, head_camera_sides,
         # Sliding window for joint states: 1.0 second history (~500 samples at 500Hz)
         sliding_window = collections.deque(maxlen=500)
         robot_id = os.environ.get('HELLO_FLEET_ID')
+        # The gripper the robot has fitted, so receivers can check that their fingertip
+        # model was calibrated on it (e.g. not use an SG4 V1 model with an SG4 V2)
+        gripper_info = gu.get_fitted_gripper_info()
+        print(f"Gripper: {gu.describe_gripper(gripper_info) if gripper_info else 'unknown (no robot params)'}")
 
         # Sent with every message: receivers conflate to the latest message, so
         # one sent only at startup could be missed.
@@ -526,6 +531,7 @@ def main(use_remote_computer, wrist_camera_side, head_camera_sides,
 
             output_dict = {
                 'robot_id': robot_id,
+                'gripper_info': gripper_info,
                 'wrist_camera_side': wrist_camera_side,
                 'head_camera_side': primary_head_side,
                 'head_camera_sides': list(head_camera_sides),

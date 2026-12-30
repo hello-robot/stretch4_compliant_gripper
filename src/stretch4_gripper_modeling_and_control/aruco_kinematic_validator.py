@@ -6,17 +6,18 @@ from stretch4_gripper_modeling_and_control.fingertip_compliance_config import Fi
 from stretch4_gripper_modeling_and_control.aruco_to_fingertips import ArucoToFingertips
 
 class ArucoKinematicValidator:
-    def __init__(self, model_yaml_path):
+    def __init__(self, model_yaml_path, check_gripper=True):
         """
         Loads the standalone kinematic fingertip model and compliance bounds.
+        check_gripper: see FingertipVisualizer.
         """
-        self.model = FingertipVisualizer(model_yaml_path)
+        self.model = FingertipVisualizer(model_yaml_path, check_gripper=check_gripper)
         self.config = FingertipComplianceConfig()
         self.a2f_transforms = ArucoToFingertips().get_transforms()
 
         # Cache evaluating nominal poses along the trajectory to avoid repeated spline queries
         self.trajectory_samples = 200
-        self.pct_space = np.linspace(-100, 300, self.trajectory_samples)
+        self.pct_space = self.model.position_samples(self.trajectory_samples)
         
         self.nominal_trajectories = { 'left': [], 'right': [] }
         for side in ['left', 'right']:
@@ -67,7 +68,8 @@ class ArucoKinematicValidator:
         Args:
             side: 'left' or 'right'
             rvec, tvec: The OpenCV camera frame pose of the ArUco marker.
-            pos_pct: Optional actual encoder position percent. If None, checks the whole trajectory.
+            pos_pct: Optional actual gripper position, in the model's position units (pos_pct for
+                SG4, pos_mm for PJG). If None, checks the whole trajectory.
             direction: Optional opening/closing direction.
         """
         # 1. Convert ArUco Camera Pose to World Pose

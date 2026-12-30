@@ -3,6 +3,7 @@ import cv2
 import numpy as np
 import time
 from scipy.spatial.transform import Rotation as R
+from stretch4_gripper_modeling_and_control import gripper_utils as gu
 
 # Coordinate transformation: Camera frame (RDF) -> Gripper frame (FLU)
 # Camera: +X=Right, +Y=Down, +Z=Forward (optical axis)
@@ -91,7 +92,7 @@ def draw_history_graphs(history, width=800, height=200):
         return graph_img
         
     times = [times[i] for i in valid_indices]
-    pos = [history[i]['gripper']['pos_pct'] for i in valid_indices]
+    pos = [gu.gripper_position(history[i]['gripper']) for i in valid_indices]
     eff = [history[i]['gripper']['effort'] for i in valid_indices]
     
     t0, t1 = times[0], times[-1]
@@ -120,13 +121,15 @@ def draw_history_graphs(history, width=800, height=200):
         cv2.rectangle(graph_img, (5, y_offset + 5), (5 + tw + 10, y_offset + 5 + th + 10), (0,0,0), -1)
         cv2.putText(graph_img, text, (10, y_offset + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
 
-    # pos_pct usually 0 to 100
+    # Plot at least 0 to 100, widened to fit the data: SG4 V1 spans -100 to 300 pct,
+    # SG4 V2 -100 to ~1056 pct, and PJG 0 to ~77 mm
     pos_min, pos_max = 0.0, 100.0
     if pos:
-        pm = max(pos)
-        if pm > 100.0: pos_max = pm
+        pos_min = min(pos_min, min(pos))
+        pos_max = max(pos_max, max(pos))
     
-    draw_curve(pos, (0, 255, 255), pos_min, pos_max, 0, height // 2, "pos_pct")
+    pos_label = 'pos_mm' if 'pos_mm' in history[valid_indices[-1]]['gripper'] else 'pos_pct'
+    draw_curve(pos, (0, 255, 255), pos_min, pos_max, 0, height // 2, pos_label)
     
     # effort scale
     eff_min = min(-10, min(eff))

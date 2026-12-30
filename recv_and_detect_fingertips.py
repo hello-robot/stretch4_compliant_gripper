@@ -8,6 +8,7 @@ import yaml
 from yaml.loader import SafeLoader
 
 from stretch4_gripper_modeling_and_control import gripper_networking as gn
+from stretch4_gripper_modeling_and_control import gripper_utils as gu
 from stretch4_gripper_modeling_and_control import aruco_detector as ad
 from stretch4_gripper_modeling_and_control import aruco_to_fingertips as af
 from stretch4_gripper_modeling_and_control import fingertip_filter as ff
@@ -82,6 +83,8 @@ def main(use_remote_computer, args, model_path=None, use_robot_state=False, disp
     try:
         while True:
             output_dict = socket.recv_pyobj()
+            # Refuse to use a model calibrated on a different gripper (e.g. SG4 V1 model on an SG4 V2)
+            if validator is not None: validator.model.check_stream_message(output_dict)
             if 'color_image_compressed' in output_dict:
                 color_image = cv2.imdecode(np.frombuffer(output_dict['color_image_compressed'], np.uint8), cv2.IMREAD_COLOR)
             else:
@@ -96,11 +99,12 @@ def main(use_remote_computer, args, model_path=None, use_robot_state=False, disp
             if 'joint_state_history' in output_dict:
                 closest_js = find_closest_joint_state(output_dict['joint_state_history'], output_dict['system_timestamp'])
                 if closest_js is not None:
-                    pos_pct = closest_js['gripper']['pos_pct']
+                    pos_pct = gu.gripper_position(closest_js['gripper'])
             elif use_robot_state and robot is not None:
                 robot.pull_status()
-                raw_gripper_status = robot.end_of_arm.status.get('stretch_gripper', {})
-                pos_pct = raw_gripper_status.get('pos_pct', None)
+                eoa_status = robot.end_of_arm.status
+                raw_gripper_status = eoa_status.get(gu.detect_gripper_joint(eoa_status), {})
+                pos_pct = gu.gripper_position(raw_gripper_status)
 
             # Detect ArUco markers and find fingertips
             fingertips = detector.process_image(color_image, rgb_camera_info, pos_pct=pos_pct)

@@ -8,6 +8,7 @@ import zmq
 import numpy as np
 
 from stretch4_gripper_modeling_and_control import gripper_networking as gn
+from stretch4_gripper_modeling_and_control import gripper_utils as gu
 from stretch4_gripper_modeling_and_control import gripper_camera as gc
 from recv_and_detect_fingertips import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
 from visualize_fingertip_model import FingertipVisualizer
@@ -376,7 +377,10 @@ def main():
 
     if args.temporal:
         print("Initializing Temporal Baseline Estimator...")
-        estimator = AdaptiveBaselineEstimator()
+        # The default 0.5 pct movement threshold was tuned on SG4 V1's 400 pct span. Scale it
+        # to the model's gripper (SG4 V2 spans ~1156 pct, PJG ~77 mm).
+        model_span = abs(visualizer.position_range[1] - visualizer.position_range[0])
+        estimator = AdaptiveBaselineEstimator(pos_pct_thresh=0.5 * model_span / 400.0)
 
     robot = None
 
@@ -448,6 +452,8 @@ def main():
             # Try to grab an image (NOBLOCK)
             try:
                 output_dict = socket.recv_pyobj(flags=zmq.NOBLOCK)
+                # Refuse to use a model calibrated on a different gripper (e.g. SG4 V1 model on an SG4 V2)
+                visualizer.check_stream_message(output_dict)
                 
                 if 'camera_matrix' in output_dict and 'distortion_coefficients' in output_dict:
                     rgb_camera_info['camera_matrix'] = output_dict['camera_matrix']
@@ -460,11 +466,11 @@ def main():
                 sys_timestamp = output_dict['system_timestamp']
                 
                 for st in output_dict.get('joint_state_history', []):
-                    status_history.append({'ts': st['timestamp'], 'pct': st['gripper']['pos_pct']})
+                    status_history.append({'ts': st['timestamp'], 'pct': gu.gripper_position(st['gripper'])})
 
                 closest_joint_state = output_dict.get('closest_joint_state')
                 if closest_joint_state is not None:
-                    matched_pct = closest_joint_state['gripper']['pos_pct']
+                    matched_pct = gu.gripper_position(closest_joint_state['gripper'])
                     debug_diff = closest_joint_state['time_relative_to_image']
                     
                     if len(status_history) >= 10:

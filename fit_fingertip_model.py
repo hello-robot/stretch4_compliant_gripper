@@ -12,7 +12,7 @@ import shutil
 from scipy.interpolate import UnivariateSpline
 from scipy.spatial.transform import Rotation
 
-# Import the existing visualization tools
+from stretch4_gripper_modeling_and_control import gripper_utils as gu
 
 
 def robust_plane_fit(points, distance_threshold=0.005, max_iterations=1000):
@@ -80,9 +80,23 @@ def clean_float(val):
 import itertools
 
 class BaseFingertipModel:
-    def __init__(self):
+    def __init__(self, position_key='pos_pct', position_range=None):
         self.hyperparameters = {}
         self.errors = {'left': {'trans': 0, 'rot': 0}, 'right': {'trans': 0, 'rot': 0}}
+        # The models are functions of the gripper position under this key in each
+        # data entry's gripper_status_before/after: 'pos_pct' for the stretch gripper
+        # (SG4), 'pos_mm' for the parallel jaw gripper (PJG).
+        self.position_key = position_key
+        # [closed, open] range of that position. Defaults to SG4 V1.
+        if position_range is None:
+            position_range = gu.LEGACY_GRIPPER_INFO['position_range']
+        self.position_range = [float(v) for v in position_range]
+
+    def entry_positions(self, entry):
+        """Returns the gripper position (before, after) of a calibration data entry, either None if missing."""
+        before = entry.get('gripper_status_before', {}).get(self.position_key)
+        after = entry.get('gripper_status_after', {}).get(self.position_key)
+        return before, after
         
     def fit(self, data_list, hyperparameters=None, verbose=True):
         raise NotImplementedError
@@ -103,8 +117,7 @@ class BaseFingertipModel:
                      'right': {'pos_pct': [], 'origin': [], 'F': [], 'direction': []}}
         
         for entry in data_list:
-            pos_pct_before = entry.get('gripper_status_before', {}).get('pos_pct')
-            pos_pct_after = entry.get('gripper_status_after', {}).get('pos_pct')
+            pos_pct_before, pos_pct_after = self.entry_positions(entry)
             if pos_pct_before is None or pos_pct_after is None:
                 continue
             pos_pct = (pos_pct_before + pos_pct_after) / 2.0
@@ -219,8 +232,8 @@ class BaseFingertipModel:
         self.errors = self.evaluate(data_list)
 
 class PlanarFingertipModel(BaseFingertipModel):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, position_key='pos_pct', position_range=None):
+        super().__init__(position_key, position_range)
         self.plane_centroid = None
         self.plane_normal = None
         self.X_plane = None
@@ -245,8 +258,7 @@ class PlanarFingertipModel(BaseFingertipModel):
                      'right': {'pos_pct': [], 'origin': [], 'F': []}}
         
         for entry in data_list:
-            pos_pct_before = entry.get('gripper_status_before', {}).get('pos_pct')
-            pos_pct_after = entry.get('gripper_status_after', {}).get('pos_pct')
+            pos_pct_before, pos_pct_after = self.entry_positions(entry)
             if pos_pct_before is None or pos_pct_after is None:
                 continue
                 
@@ -449,8 +461,8 @@ class PlanarFingertipModel(BaseFingertipModel):
 import scipy.optimize as opt
 
 class HysteresisPlanarFingertipModel(PlanarFingertipModel):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, position_key='pos_pct', position_range=None):
+        super().__init__(position_key, position_range)
         self.hysteresis_poly = {'left': None, 'right': None}
         
     def fit(self, data_list, hyperparameters=None, verbose=True):
@@ -460,8 +472,7 @@ class HysteresisPlanarFingertipModel(PlanarFingertipModel):
         closing_data = []
         opening_data = []
         for d in data_list:
-            pos_pct_b = d.get('gripper_status_before', {}).get('pos_pct')
-            pos_pct_a = d.get('gripper_status_after', {}).get('pos_pct')
+            pos_pct_b, pos_pct_a = self.entry_positions(d)
             if pos_pct_b is None or pos_pct_a is None: continue
             if pos_pct_a > pos_pct_b:
                 opening_data.append(d)
@@ -479,9 +490,13 @@ class HysteresisPlanarFingertipModel(PlanarFingertipModel):
         self.hysteresis_poly = {'left': None, 'right': None}
         
         open_seq = {'left': {'p':[], 'pos':[]}, 'right': {'p':[], 'pos':[]}}
+        # Search for the hysteresis offset within this fraction of the gripper's span
+        # either side (150 pct for SG4 V1's 400 pct span)
+        span = abs(self.position_range[1] - self.position_range[0])
+        hysteresis_search = span * (150.0 / 400.0)
+
         for d in opening_data:
-            pos_pct_b = d.get('gripper_status_before', {}).get('pos_pct')
-            pos_pct_a = d.get('gripper_status_after', {}).get('pos_pct')
+            pos_pct_b, pos_pct_a = self.entry_positions(d)
             p = (pos_pct_b + pos_pct_a) / 2.0
             for side in ['left', 'right']:
                 if f"{side}_frame" in d:
@@ -504,7 +519,7 @@ class HysteresisPlanarFingertipModel(PlanarFingertipModel):
                     if pred_pos is None: return 1000.0
                     return float(np.linalg.norm(pred_pos - true_pos))
                     
-                res = opt.minimize_scalar(loss, bounds=(p - 150, p + 150), method='bounded')
+                res = opt.minimize_scalar(loss, bounds=(p - hysteresis_search, p + hysteresis_search), method='bounded')
                 if res.success:
                     h_vals.append(p - res.x)
                     valid_p.append(p)
@@ -564,6 +579,7 @@ def main():
     combined_data = []
     robot_id = 'unknown'
     earliest_time = None
+    gripper_info = None
     
     for yf in yaml_files:
         with open(yf, 'r') as f:
@@ -572,13 +588,28 @@ def main():
         metadata = doc.get('metadata', {})
         if 'robot_id' in metadata and robot_id == 'unknown':
             robot_id = metadata['robot_id']
+
+        # Which gripper the data was captured on. Data captured before this was
+        # recorded was all captured on SG4 V1.
+        file_gripper_info = gu.gripper_info_from_metadata(metadata)
+        if gripper_info is None:
+            gripper_info = file_gripper_info
+        elif (file_gripper_info['joint'] != gripper_info['joint'] or
+              file_gripper_info['position_key'] != gripper_info['position_key'] or
+              file_gripper_info['position_range'] != gripper_info['position_range']):
+            print(f"Error: {yf} was captured on a different gripper ({file_gripper_info}) "
+                  f"than the other data files ({gripper_info}).")
+            sys.exit(1)
             
         combined_data.extend(doc.get('data', []))
         
     print(f"Loaded {len(combined_data)} synchronized data frames.")
+    print(f"Gripper: {gripper_info['joint']} (tool: {gripper_info.get('tool', 'unknown')}), "
+          f"{gripper_info['position_key']} range: {gripper_info['position_range']}")
 
     # 2. Fit the Model via Grid Search
-    model = HysteresisPlanarFingertipModel()
+    model = HysteresisPlanarFingertipModel(position_key=gripper_info['position_key'],
+                                           position_range=gripper_info['position_range'])
     
     # Evaluating Hysteresis (Scalar vs Linear) explicitly
     hyperparameter_grid = {
@@ -595,8 +626,9 @@ def main():
     metadata = {
         'robot_id': robot_id,
         'model_fit_timestamp': current_time_str,
-        'description': "Planar 3D trajectory model with B-Splines for origin and angle vs pos_pct.",
-        'source_directory': calib_dir
+        'description': f"Planar 3D trajectory model with B-Splines for origin and angle vs {gripper_info['position_key']}.",
+        'source_directory': calib_dir,
+        'gripper': gripper_info
     }
     
     model_path = os.path.join(calib_dir, f"model_planar_{current_time_str}.yaml")

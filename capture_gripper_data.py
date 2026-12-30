@@ -10,6 +10,7 @@ import argparse
 import stretch4_body.robot.robot_client as rc
 from stretch4_gripper_modeling_and_control import gripper_networking as gn
 from stretch4_gripper_modeling_and_control import telemetry_utils as tu
+from stretch4_gripper_modeling_and_control import gripper_utils as gu
 from recv_and_detect_fingertips import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
 
 def format_se3(se3_obj):
@@ -29,14 +30,33 @@ def main():
     add_fingertip_detector_args(parser)
     args = parser.parse_args()
 
-    # Status keys to save
-    status_keys_to_print = ['current_mA', 'effort', 'pos_pct', 'vel', 'is_moving', 'timestamp_pc', 'gripper_conversion']
-    
     # Initialize the robot
     print("Connecting to robot...")
     robot = rc.RobotClient()
     robot.startup()
     assert robot.is_homed()
+
+    # Find which gripper is fitted and its range of motion. The calibration sweeps
+    # the gripper's full range in the units it reports its position in: pos_pct for
+    # the stretch gripper (SG4 V1: -100 to 300, SG4 V2: -100 to ~1056) and pos_mm
+    # for the parallel jaw gripper (PJG).
+    robot.pull_status()
+    gripper_joint = gu.detect_gripper_joint(robot.end_of_arm.status)
+    if gripper_joint is None:
+        import sys
+        print(f"Error: No supported gripper found on the robot. Supported grippers: {gu.GRIPPER_JOINTS}")
+        robot.stop()
+        sys.exit(1)
+    gripper_info = gu.get_gripper_info(gripper_joint)
+    pos_key = gripper_info['position_key']
+    pos_units = gripper_info['position_units']
+    pos_closed, pos_open = gripper_info['position_range']
+    pos_span = pos_open - pos_closed
+    # move_to()/move_by() take command units (pct for SG4, meters for PJG)
+    command_to_position = gu.command_to_position_scale(gripper_joint)
+    print(f"Calibrating gripper '{gripper_joint}' (tool: {gripper_info.get('tool')}, "
+          f"servo ID: {gripper_info.get('servo_id')}), {pos_key} range: "
+          f"{pos_closed:.2f} to {pos_open:.2f} {pos_units}")
 
     # Initialize FingertipDetector
     print("Initializing Fingertip Detector...")
@@ -58,11 +78,20 @@ def main():
     print("Waiting for camera stream... (Ensure send_gripper_images_and_joint_states.py is running)")
     try:
         # Use blocking recv
-        socket.recv_pyobj()
+        first_msg = socket.recv_pyobj()
         print("Camera stream active! First image received.")
     except Exception as e:
         import sys
         print(f"Error connecting to camera stream: {e}")
+        robot.stop()
+        sys.exit(1)
+
+    # The joint states sent with the images must report this gripper's position
+    first_js = first_msg.get('closest_joint_state') if isinstance(first_msg, dict) else None
+    if first_js is not None and gu.gripper_position(first_js.get('gripper'), pos_key) is None:
+        import sys
+        print(f"Error: The camera stream's joint states do not report '{pos_key}' for the {gripper_joint}. "
+              f"Restart the sender with the latest version of send_gripper_images_and_joint_states.py.")
         robot.stop()
         sys.exit(1)
 
@@ -75,9 +104,17 @@ def main():
     os.makedirs(opening_dir, exist_ok=True)
     print(f"Created calibration directory: {output_dir}")
 
-    # Motion parameters
+    # Motion parameters, as fractions of the gripper's full span so they suit
+    # every gripper. For SG4 V1 (a 400 pct span) these are a 1 pct step, a 10 pct
+    # end-of-travel tolerance, and 20 pct without an image before aborting.
     loop_sleep_time = 0.001
-    pos_pct_epsilon = 10.0 #5.0
+    step_size = pos_span * (1.0 / 400.0)
+    pos_epsilon = pos_span * (10.0 / 400.0)
+    lost_stream_travel = pos_span * (20.0 / 400.0)
+    # If the gripper stops short of its limit (e.g. a contact guard holds it),
+    # end the sweep once it has made no progress for this long
+    stall_progress = pos_span * 0.005
+    stall_timeout_s = 3.0
 
     camera_matrix = np.array([
         [425.0, 0.0, 320.0],
@@ -101,20 +138,23 @@ def main():
         start_time = time.time()
 
         robot.pull_status()
-        raw_gripper_status = robot.end_of_arm.status['stretch_gripper']
-        last_image_pos_pct = raw_gripper_status['pos_pct']
+        raw_gripper_status = robot.end_of_arm.status[gripper_joint]
+        last_image_pos = raw_gripper_status[pos_key]
+        last_progress_pos = last_image_pos
+        last_progress_time = time.time()
+        step_command = step_size / command_to_position
 
         while not fully_done:
             # Command movement
-            step_size = 1
             if motion_direction == 'closing':
-                robot.end_of_arm.move_by('stretch_gripper', -step_size)
+                robot.end_of_arm.move_by(gripper_joint, -step_command)
             else:
-                robot.end_of_arm.move_by('stretch_gripper', step_size)
+                robot.end_of_arm.move_by(gripper_joint, step_command)
                 
             robot.push_command()
             robot.pull_status()
-            raw_gripper_status = robot.end_of_arm.status['stretch_gripper']
+            raw_gripper_status = robot.end_of_arm.status[gripper_joint]
+            current_pos = raw_gripper_status[pos_key]
             
             # Try to grab an image (NOBLOCK)
             try:
@@ -138,13 +178,15 @@ def main():
                 rgb_camera_info['image_resolution'] = [color_image.shape[1], color_image.shape[0]]
                 
                 # Update tracking variable since we got an image!
-                last_image_pos_pct = raw_gripper_status['pos_pct']
+                last_image_pos = current_pos
 
-                # Use the synced closest pos_pct for detector input, or fallback to polled
+                # Use the synced closest position for detector input, or fallback to polled
                 closest_js = output_dict.get('closest_joint_state')
-                sync_pos_pct = closest_js['gripper']['pos_pct'] if closest_js else raw_gripper_status['pos_pct']
+                sync_pos = gu.gripper_position(closest_js.get('gripper'), pos_key) if closest_js else None
+                if sync_pos is None:
+                    sync_pos = current_pos
 
-                fingertips = detector.process_image(color_image, rgb_camera_info, pos_pct=sync_pos_pct)
+                fingertips = detector.process_image(color_image, rgb_camera_info, pos_pct=sync_pos)
                 if 'left' in fingertips and 'right' in fingertips:
                     images_data.append({
                         'left_frame': format_se3(fingertips['left']),
@@ -155,10 +197,10 @@ def main():
                         'image_number': img_num
                     })
             except zmq.Again:
-                if abs(raw_gripper_status['pos_pct'] - last_image_pos_pct) > 20.0:
+                if abs(current_pos - last_image_pos) > lost_stream_travel:
                     import sys
                     error_msg = f"\nERROR: Camera image stream connection lost. " \
-                                f"Gripper traversed >5% of its range (from {last_image_pos_pct:.1f} to {raw_gripper_status['pos_pct']:.1f}) without receiving a single image. " \
+                                f"Gripper traversed >5% of its range (from {last_image_pos:.1f} to {current_pos:.1f} {pos_units}) without receiving a single image. " \
                                 f"\nAborting calibration."
                     print(error_msg)
                     robot.stop()
@@ -166,11 +208,20 @@ def main():
 
             # Check if fully done
             if motion_direction == 'closing':
-                if raw_gripper_status['pos_pct'] <= -(100 - pos_pct_epsilon):
+                if current_pos <= pos_closed + pos_epsilon:
                     fully_done = True
             else:
-                if raw_gripper_status['pos_pct'] >= 300 - pos_pct_epsilon:
+                if current_pos >= pos_open - pos_epsilon:
                     fully_done = True
+
+            # Check if the gripper has stalled short of its limit
+            if abs(current_pos - last_progress_pos) > stall_progress:
+                last_progress_pos = current_pos
+                last_progress_time = time.time()
+            elif not fully_done and time.time() - last_progress_time > stall_timeout_s:
+                print(f"Warning: Gripper stopped {motion_direction} at {current_pos:.2f} {pos_units}, "
+                      f"short of its limit. Ending this sweep.")
+                fully_done = True
 
             time.sleep(loop_sleep_time)
 
@@ -198,11 +249,14 @@ def main():
                 closest_before_state = max(before_candidates, key=lambda s: s['timestamp'])
                 closest_after_state = min(after_candidates, key=lambda s: s['timestamp'])
                 
-                # Format to match the legacy 'gripper_status_before' shape for fit_fingertip_model.py
-                # fit_fingertip_model.py expects: entry.get('gripper_status_before').get('pos_pct')
-                # So we just provide a dict with 'pos_pct' mapped from closest_before_state['gripper']['pos_pct']
-                img_entry['gripper_status_before'] = {'pos_pct': closest_before_state['gripper']['pos_pct']}
-                img_entry['gripper_status_after'] = {'pos_pct': closest_after_state['gripper']['pos_pct']}
+                # fit_fingertip_model.py reads the gripper position from gripper_status_before/after,
+                # under the position key named in the metadata ('pos_pct' for SG4, 'pos_mm' for PJG)
+                pos_before = gu.gripper_position(closest_before_state.get('gripper'), pos_key)
+                pos_after = gu.gripper_position(closest_after_state.get('gripper'), pos_key)
+                if pos_before is None or pos_after is None:
+                    continue
+                img_entry['gripper_status_before'] = {pos_key: pos_before}
+                img_entry['gripper_status_after'] = {pos_key: pos_after}
                 
                 # Remove objects that should not be serialized
                 img_entry.pop('fingertips_raw')
@@ -226,7 +280,7 @@ def main():
     robot.end_of_arm.move_to('wrist_yaw', 0.0)
     robot.end_of_arm.move_to('wrist_pitch', 0.0)
     robot.end_of_arm.move_to('wrist_roll', 0.0)
-    robot.end_of_arm.move_to('stretch_gripper', 300)
+    robot.end_of_arm.move_to(gripper_joint, pos_open / command_to_position)
     robot.push_command()
     time.sleep(3)
 
@@ -247,6 +301,7 @@ def main():
     metadata = {
         'robot_id': robot_id,
         'capture_time': current_time_str,
+        'gripper': gripper_info,
         'image_resolution': rgb_camera_info.get('image_resolution', [640, 400]),
         'camera_matrix': rgb_camera_info['camera_matrix'].tolist() if isinstance(rgb_camera_info['camera_matrix'], np.ndarray) else rgb_camera_info['camera_matrix'],
         'distortion_coefficients': rgb_camera_info['distortion_coefficients'].tolist() if isinstance(rgb_camera_info['distortion_coefficients'], np.ndarray) else rgb_camera_info['distortion_coefficients']

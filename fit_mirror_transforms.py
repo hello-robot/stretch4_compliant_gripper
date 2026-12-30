@@ -111,10 +111,10 @@ def main():
         print(f"File not found: {model_path}")
         sys.exit(1)
         
-    model = FingertipVisualizer(model_path)
+    model = FingertipVisualizer(model_path, check_gripper=False)  # Offline: inspects the model, not the robot's gripper
     
-    # Sample points across pos_pct
-    pcts = np.linspace(-100, 300, 200)
+    # Sample points across the gripper's full range
+    pcts = model.position_samples(200)
     
     T_left_list = []
     T_right_list = []

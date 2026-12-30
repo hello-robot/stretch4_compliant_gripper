@@ -24,6 +24,7 @@ from stretch4_gripper_modeling_and_control.gripper_camera import (
     GripperCamera, add_camera_args, process_camera_args, add_imu_args
 )
 from stretch4_gripper_modeling_and_control import gripper_networking as gn
+from stretch4_gripper_modeling_and_control import gripper_utils as gu
 from stretch4_gripper_modeling_and_control import telemetry_utils as tu
 
 
@@ -47,9 +48,13 @@ class RobotStatePoller:
             self.robot.pull_status()
             st = self.robot.status
             eoa = st.get('end_of_arm', {})
-            gripper_st = eoa.get('stretch_gripper', {})
+            # Whichever gripper the robot has on: the stretch gripper (SG4) reports
+            # `pos_pct`, the parallel jaw gripper (PJG) `pos_mm`.
+            _, gripper_data, gripper_st = gu.read_gripper_state(eoa)
             
-            curr_ts = gripper_st.get('timestamp_pc', 0.0)
+            # Without a gripper, wrist_yaw is on the same bus.
+            pulse_st = gripper_st or eoa.get('wrist_yaw', {})
+            curr_ts = pulse_st.get('timestamp_pc', 0.0)
             
             if self.last_ts is not None and curr_ts == self.last_ts:
                 time.sleep(0.002)
@@ -69,10 +74,7 @@ class RobotStatePoller:
             sys_ts = time.time()
 
             data = {
-                'gripper': {
-                    'pos_pct': gripper_st.get('pos_pct', 0.0), 
-                    'effort': gripper_st.get('effort', 0.0)
-                },
+                'gripper': gripper_data,
                 'lift': {
                     'height': lift_st.get('pos', 0.0)
                 },
@@ -269,6 +271,10 @@ def main(use_remote_computer, device_id, center_device_id, use_gripper, use_cent
         imu_sliding_window = collections.deque(maxlen=500)
         
         robot_id = os.environ.get('HELLO_FLEET_ID')
+        # The gripper the robot has fitted, so receivers can check that their fingertip
+        # model was calibrated on it (e.g. not use an SG4 V1 model with an SG4 V2)
+        gripper_info = gu.get_fitted_gripper_info()
+        print(f"Gripper: {gu.describe_gripper(gripper_info) if gripper_info else 'unknown (no robot params)'}")
         print("\nStreaming synchronized imagery, joint states, and IMU measurements... Press Ctrl+C to stop.")
         
         while True:
@@ -295,6 +301,7 @@ def main(use_remote_computer, device_id, center_device_id, use_gripper, use_cent
             
             output_dict = {
                 'robot_id': robot_id,
+                'gripper_info': gripper_info,
                 'image_number': seq_num,
                 'camera_timestamp': cam_timestamp,
                 'system_timestamp': sys_timestamp,

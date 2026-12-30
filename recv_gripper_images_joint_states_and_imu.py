@@ -22,6 +22,7 @@ import time
 import os
 
 from stretch4_gripper_modeling_and_control import gripper_networking as gn
+from stretch4_gripper_modeling_and_control import gripper_utils as gu
 from stretch4_gripper_modeling_and_control import visualization_utils as vu
 from stretch4_gripper_modeling_and_control import telemetry_utils as tu
 from stretch4_gripper_modeling_and_control import calibration_utils as cu
@@ -88,8 +89,8 @@ def run_low_latency_mode(use_remote_computer, tap_threshold=2.5):
             if now - last_print >= 2.0:
                 hz = count / (now - last_print)
                 js = msg.get('joint_state', {})
-                grip_pos = js.get('gripper', {}).get('pos_pct', 0.0) if js else 0.0
-                print(f"[Telemetry] Rate: {hz:.1f} Hz | Latency: {latency_ms:.2f} ms | ax: {ax:+.2f} ay: {ay:+.2f} az: {az:+.2f} | GripPos: {grip_pos:.1f}%")
+                grip_pos = (gu.gripper_position(js.get('gripper', {})) or 0.0) if js else 0.0
+                print(f"[Telemetry] Rate: {hz:.1f} Hz | Latency: {latency_ms:.2f} ms | ax: {ax:+.2f} ay: {ay:+.2f} az: {az:+.2f} | GripPos: {grip_pos:.1f} {gu.gripper_position_units(js.get('gripper') if js else None)}")
                 count = 0
                 last_print = now
                 
@@ -118,6 +119,8 @@ def main(use_remote_computer, display_scale, model_path=None, disable_rate_print
         try:
             visualizer = FingertipVisualizer(model_path)
             aruco_to_tips = af.ArucoToFingertips()
+        except gu.GripperModelMismatchError:
+            raise
         except Exception as e:
             print(f"Warning: Could not initialize FingertipVisualizer: {e}")
 
@@ -147,6 +150,8 @@ def main(use_remote_computer, display_scale, model_path=None, disable_rate_print
     try:
         while True:
             output_dict = socket.recv_pyobj()
+            # Refuse to use a model calibrated on a different gripper (e.g. SG4 V1 model on an SG4 V2)
+            if visualizer is not None: visualizer.check_stream_message(output_dict)
             
             if 'color_image_compressed' in output_dict:
                 color_image = cv2.imdecode(np.frombuffer(output_dict['color_image_compressed'], np.uint8), cv2.IMREAD_COLOR)
@@ -208,13 +213,13 @@ def main(use_remote_computer, display_scale, model_path=None, disable_rate_print
 
             # Visualize fingertip kinematics based on pos_pct
             if visualizer is not None and closest_joint is not None:
-                matched_pct = closest_joint['gripper']['pos_pct']
+                matched_pct = gu.gripper_position(closest_joint['gripper'])
                 full_history_list = joint_history_mgr.get_history_list()
                 
                 direction = 'closing'
                 if len(full_history_list) > 10:
                     recent = full_history_list[-10:]
-                    diff = recent[-1]['gripper']['pos_pct'] - recent[0]['gripper']['pos_pct']
+                    diff = gu.gripper_position(recent[-1]['gripper']) - gu.gripper_position(recent[0]['gripper'])
                     direction = 'opening' if diff > 0 else 'closing'
                     
                 predicted_fingertips = {}
@@ -236,7 +241,7 @@ def main(use_remote_computer, display_scale, model_path=None, disable_rate_print
             text_lines = [f"Img: #{img_seq}"]
             
             if closest_joint is not None:
-                pos = closest_joint['gripper']['pos_pct']
+                pos = gu.gripper_position(closest_joint['gripper'])
                 eff = closest_joint['gripper']['effort']
                 joint_seq = closest_joint.get('state_number', 'N/A')
                 j_off = (closest_joint.get('monotonic_timestamp', cam_ts) - cam_ts) * 1000.0

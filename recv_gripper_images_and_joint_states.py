@@ -8,6 +8,7 @@ import numpy as np
 import time
 
 from stretch4_gripper_modeling_and_control import gripper_networking as gn
+from stretch4_gripper_modeling_and_control import gripper_utils as gu
 from stretch4_gripper_modeling_and_control import visualization_utils as vu
 from stretch4_gripper_modeling_and_control import telemetry_utils as tu
 from stretch4_gripper_modeling_and_control import calibration_utils as cu
@@ -50,6 +51,8 @@ def main(use_remote_computer, display_scale, model_path=None, disable_rate_print
     try:
         while True:
             output_dict = socket.recv_pyobj()
+            # Refuse to use a model calibrated on a different gripper (e.g. SG4 V1 model on an SG4 V2)
+            if visualizer is not None: visualizer.check_stream_message(output_dict)
             
             if 'color_image_compressed' in output_dict:
                 color_image = cv2.imdecode(np.frombuffer(output_dict['color_image_compressed'], np.uint8), cv2.IMREAD_COLOR)
@@ -93,7 +96,7 @@ def main(use_remote_computer, display_scale, model_path=None, disable_rate_print
 
             # Visualize kinematic model based on pos_pct
             if visualizer is not None and closest is not None:
-                matched_pct = closest['gripper']['pos_pct']
+                matched_pct = gu.gripper_position(closest['gripper'])
                 
                 # Retrieve the assembled python array from the reconstructor
                 full_history_list = reconstructor.get_history_list()
@@ -101,7 +104,7 @@ def main(use_remote_computer, display_scale, model_path=None, disable_rate_print
                 direction = 'closing'
                 if len(full_history_list) > 10:
                     recent = full_history_list[-10:]
-                    diff = recent[-1]['gripper']['pos_pct'] - recent[0]['gripper']['pos_pct']
+                    diff = gu.gripper_position(recent[-1]['gripper']) - gu.gripper_position(recent[0]['gripper'])
                     direction = 'opening' if diff > 0 else 'closing'
                     
                 predicted_fingertips = {}
@@ -121,7 +124,7 @@ def main(use_remote_computer, display_scale, model_path=None, disable_rate_print
             
             # Annotate Closest Joint State on Image
             if closest is not None:
-                pos = closest['gripper']['pos_pct']
+                pos = gu.gripper_position(closest['gripper'])
                 eff = closest['gripper']['effort']
                 offset = closest.get('time_relative_to_image', 0) * 1000.0 # to ms
                 state_seq = closest.get('state_number', 'N/A')

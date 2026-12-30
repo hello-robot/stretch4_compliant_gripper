@@ -12,9 +12,6 @@ from stretch4_gripper_modeling_and_control.aruco_to_fingertips import ArucoToFin
 from stretch4_gripper_modeling_and_control import calibration_utils as cu
 from stretch4_gripper_modeling_and_control import visualization_utils as vu
 
-MIN_PCT = -100
-MAX_PCT = 300
-
 from stretch4_gripper_modeling_and_control.fingertip_visualizer import FingertipVisualizer
 
 
@@ -44,7 +41,9 @@ def main():
         print(f"File not found: {args.model_path}")
         sys.exit(1)
         
-    model = FingertipVisualizer(args.model_path)
+    model = FingertipVisualizer(args.model_path, check_gripper=False)  # Offline: inspects the model, not the robot's gripper
+    print(f"Model gripper: {model.gripper_joint}, {model.position_key} range: "
+          f"{model.position_range[0]:.2f} to {model.position_range[1]:.2f} {model.position_units}")
     
     import rerun.blueprint as rrb
     
@@ -98,7 +97,7 @@ def main():
     draw_axes("world/camera", T_W_C, size=0.05, static=True)
     
     pts_l, pts_r = [], []
-    pcts = np.linspace(MAX_PCT, MIN_PCT, 400) # Full sweeping curves
+    pcts = model.position_samples(400, closed_to_open=False) # Full sweeping curves
     for p in pcts:
         pos_l, _ = model.predict('left', p)
         if pos_l is not None:
@@ -245,19 +244,20 @@ def main():
 
     # 2. Dynamic Timelines (closing then opening)
     step = 0
-    SPEED_FACTOR = 4  # Skip values to playback at a visually normal speed
+    NUM_STEPS = 101  # Positions per sweep, to playback at a visually normal speed
+    pos_entity = f"world/{model.position_key}"
     
-    # Gripper Closing: 300 to -100
-    for pct in range(MAX_PCT, MIN_PCT - 1, -SPEED_FACTOR):
+    # Gripper Closing: fully open to fully closed
+    for pct in model.position_samples(NUM_STEPS, closed_to_open=False):
         rr.set_time("step", sequence=step)
-        rr.log("world/pos_pct", rr.Scalars(pct))
+        rr.log(pos_entity, rr.Scalars(pct))
         log_frame(pct, direction='closing')
         step += 1
         
-    # Gripper Opening: -100 to 300
-    for pct in range(MIN_PCT, MAX_PCT + 1, SPEED_FACTOR):
+    # Gripper Opening: fully closed to fully open
+    for pct in model.position_samples(NUM_STEPS):
         rr.set_time("step", sequence=step)
-        rr.log("world/pos_pct", rr.Scalars(pct))
+        rr.log(pos_entity, rr.Scalars(pct))
         log_frame(pct, direction='opening')
         step += 1
 
