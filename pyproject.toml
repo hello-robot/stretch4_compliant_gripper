@@ -34,6 +34,7 @@ stretch_recv_gripper_and_head_images_with_joint_states = "stretch4_compliant_gri
 stretch_recv_and_detect_fingertips = "stretch4_compliant_gripper.tools.recv_and_detect_fingertips:main"
 stretch_send_gripper_commands = "stretch4_compliant_gripper.tools.send_gripper_commands:main"
 # Calibration
+REx_calibrate_gripper_model = "stretch4_compliant_gripper.tools.REx_calibrate_gripper_model:main"
 stretch_capture_gripper_data = "stretch4_compliant_gripper.tools.capture_gripper_data:main"
 stretch_fit_fingertip_model = "stretch4_compliant_gripper.tools.fit_fingertip_model:main"
 stretch_fit_mirror_transforms = "stretch4_compliant_gripper.tools.fit_mirror_transforms:main"

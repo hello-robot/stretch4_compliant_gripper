@@ -30,13 +30,20 @@ def main():
     add_fingertip_detector_args(parser)
     parser.add_argument('--images_port', type=int, default=nu.DEFAULT_IMAGES_PORT,
                         help=f'Port for gripper images and joint states (default: {nu.DEFAULT_IMAGES_PORT}).')
+    parser.add_argument('--output_dir', type=str, default=None,
+                        help='Directory to save the calibration data in (default: gripper_calibration_<timestamp> '
+                             'in the current directory).')
     args = parser.parse_args()
 
     # Initialize the robot
     print("Connecting to robot...")
     robot = rc.RobotClient()
     robot.startup()
-    assert robot.is_homed()
+    if not robot.is_homed():
+        import sys
+        print("Error: The robot is not homed. Home it with stretch_robot_home, then try again.")
+        robot.stop()
+        sys.exit(1)
 
     # Find which gripper is fitted and its range of motion. The calibration sweeps
     # the gripper's full range in the units it reports its position in: pos_pct for
@@ -99,7 +106,7 @@ def main():
 
     # Creating directories
     current_time_str = time.strftime("%Y%m%d_%H%M%S")
-    output_dir = f"gripper_calibration_{current_time_str}"
+    output_dir = args.output_dir or f"gripper_calibration_{current_time_str}"
     closing_dir = os.path.join(output_dir, "closing_images")
     opening_dir = os.path.join(output_dir, "opening_images")
     os.makedirs(closing_dir, exist_ok=True)

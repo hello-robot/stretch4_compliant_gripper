@@ -23,15 +23,18 @@ Both machines must be running Ubuntu 24.04 and have Python 3.10+ installed. Ensu
 
 ### Other Dependencies
 
-Please clone and install the following dependencies in the virtual environment associated with this package:
+Install the following dependencies in the virtual environment associated with this package:
 
-- `stretch4_flying_gripper`: https://github.com/hello-robot/stretch4_flying_gripper
+- [`stretch4_flying_gripper`](https://github.com/hello-robot/stretch4_flying_gripper):
+  ```bash
+  pip install hello-robot-stretch4-flying-gripper
+  ```
 
 ### Installation Steps
 
 1. Clone the repository to your machine:
    ```bash
-   git clone <repository_url>
+   git clone https://github.com/hello-robot/stretch4_compliant_gripper
    cd stretch4_compliant_gripper
    ```
 
@@ -65,6 +68,7 @@ Please clone and install the following dependencies in the virtual environment a
    | `stretch_recv_gripper_and_head_images_with_joint_states` | robot or desktop | Display the wrist and head image stream |
    | `stretch_recv_and_detect_fingertips` | robot or desktop | Detect and draw the fingertips on the gripper image stream |
    | `stretch_send_gripper_commands` | robot or desktop | Send gamepad gripper commands over ZMQ |
+   | `REx_calibrate_gripper_model` | robot | Run every calibration step for the fitted gripper |
    | `stretch_capture_gripper_data` | robot | Exercise the gripper and record calibration data |
    | `stretch_fit_fingertip_model` | robot | Fit the fingertip kinematic model to calibration data |
    | `stretch_fit_mirror_transforms` | robot | Fit the transforms that predict one fingertip from the other |
@@ -108,22 +112,32 @@ If the connection fails, make sure the ports are not blocked by a firewall, e.g.
 
 Because the flexible fingers on the gripper deform non-linearly, this repository utilizes a data-driven approach to fit a 3D kinematic B-Spline model.
 
-Prior to running the scripts below, the robot needs to be homed. You can home the robot by running the following command in a terminal:
+Prior to calibrating, the robot needs to be homed. You can home the robot by running the following command in a terminal:
 
 ```bash
 stretch_robot_home
 ```
 
-### 1. Data Collection
-On the robot, first run the following code to send high-resolution images and synchronized joint states:
+### 1. Run the Calibration
+On the robot, run:
 ```bash
-stretch_send_gripper_images_and_joint_states --resolution 800
+REx_calibrate_gripper_model
 ```
-Then, in a separate terminal, run the data collection script:
-```bash
-stretch_capture_gripper_data
-```
-This automatically exercises the gripper through its full range of motion while recording synchronized joint states and ArUco visual estimations. It generates a timestamped `calib_dir` containing the raw YAML data.
+This runs every calibration step in turn:
+
+1. Starts streaming high-resolution gripper camera images and synchronized joint states.
+2. Straightens the wrist and exercises the gripper through its full range of motion, recording the joint states and the ArUco visual estimates of the fingertips. Keep the gripper clear while it moves.
+3. Stops the stream.
+4. Fits the fingertip kinematic model to the data.
+5. Fits the mirror transforms that predict each fingertip from the other.
+6. Renders videos for inspecting the results.
+
+Everything is saved in a timestamped `gripper_calibration_<timestamp>` directory (`calib_dir`) in the current directory, and the model and mirror transforms are also copied to `latest_model_planar.yaml` and `latest_mirror_transforms.yaml` in your robot's `$HELLO_FLEET_PATH/$HELLO_FLEET_ID/calibration_gripper/` directory.
+
+**Optional Arguments:**
+- `--output_dir DIR`: Save the calibration in `DIR` instead.
+- `--resolution N`: Vertical resolution of the captured gripper camera images (default: 800).
+- `--skip_videos`: Do not render the inspection videos. They are also skipped if `ffmpeg` is not installed.
 
 Calibration supports every gripper the robot can have fitted, and reads which one is fitted, and its range of motion, from `stretch4_body`:
 
@@ -135,42 +149,20 @@ Calibration supports every gripper the robot can have fitted, and reads which on
 
 The calibration data and the fitted model record the gripper they were calibrated with, and a model can only be used with that gripper: recalibrate after changing grippers. Models calibrated before this was recorded are treated as SG4 V1 models, so they cannot be used on a robot with an SG4 V2. Scripts that use a model with the robot refuse to run, with a `GripperModelMismatchError`, if the robot has a different gripper. They check against the robot params on the computer they run on, and against the gripper that the `stretch_send_*` commands report with every message. Tools that only inspect a model (`stretch_visualize_fingertip_model`, `stretch_create_model_video`, `stretch_fit_mirror_transforms`) do not check.
 
-### 2. Fit the Kinematic Model
-Once data is collected, fit the kinematic model to the data that you just collected:
-```bash
-stretch_fit_fingertip_model <calib_dir>
-```
-*Motivation:* This script uses robust RANSAC to fit a generic plane to the fingertip trajectories, then uses univariate splines to smoothly map the actuator's kinemaic state (i.e., `pos_pct`) to kinematic predictions of the fingertips' frames of reference. It saves the resulting model as `latest_model_planar.yaml` in your robot's `$HELLO_FLEET_PATH/$HELLO_FLEET_ID/calibration_gripper/` directory.
+### 2. Inspect the Results
+At this point, it is a good idea to visually inspect the results of the kinematic calibration.
 
-### 3. Fit Mirror Transforms
-To robustly predict one fingertip from the other (in case one is occluded), the following code estimates mirror transforms that predict the right fingertip's frame from the left's and vice versa.
-```bash
-stretch_fit_mirror_transforms
-```
-*Motivation:* This computes the SE(3) mirror symmetries of the gripper mechanism. It saves `latest_mirror_transforms.yaml` to the same calibration directory.
+First, watch the model video, `model_planar_<timestamp>_video_<fps>fps.mp4` in `calib_dir`. It overlays the kinematic model estimates onto the gripper images that were used for calibration. The rendered suction cups in blue should closely match the appearance of the actual suction cups in the images.
 
-### 4. Inspect the Results
-At this point, it is a good idea to visually inspect the results of the kinematic calibration. 
-
-First, use ReRun to visualize the 3D kinematic model via the following command. The visualization shows the camera's frame of reference, the plane in which the fingers move, and the suction cup fingertips with their frames of reference.  
+Second, use ReRun to visualize the 3D kinematic model via the following command. The visualization shows the camera's frame of reference, the plane in which the fingers move, and the suction cup fingertips with their frames of reference.
 
 ```bash
 stretch_visualize_fingertip_model
 ```
 
-Second, use the following command to generate a video overlaying the kinematic model estimates onto the gripper images that were used for calibration. The rendered suction cups in blue should closely match the appearance of the actual suction cups in the images. The resulting video can be found within the calibration directory.
+If the calibration results do not appear to be accurate, watch the calibration video, `calibration_video_<fps>fps.mp4` in `calib_dir`. It visualizes the visually-estimated fingertip frames of reference used for calibration. If the suction cups in this video do not appear to be correctly positioned, you should re-run the calibration procedure. For example, poor lighting can result in poor fingertip estimation based on the ArUco markers, leading to a poor kinematic model.
 
-```bash
-stretch_create_model_video
-```
-
-If the calibration results do not appear to be accurate, you can use the following command to generate a video that visualizes the visually-estimated fingertip frames of reference used for calibration. The resulting video can be found within the calibration directory. If the suction cups in this video do not appear to be correctly positioned, you should re-run the calibration procedure. For example, poor lighting can result in poor fingertip estimation based on the ArUco markers, leading to a poor kinematic model.  
-
-```bash
-stretch_create_calibration_video <calib_dir>
-```
-
-### 5. Syncing to a Desktop
+### 3. Sync to a Desktop
 To use these calibration files on your offboard desktop, simply run the provided sync tool on your **desktop**:
 
 ```bash
@@ -178,6 +170,35 @@ stretch_sync_calibration_models --robot_ip <robot_ip>
 ```
 
 This tool connects to the robot at the given IP address, downloads the calibration files in a single `scp` command (minimizing password prompts), and extracts the correct `HELLO_FLEET_ID` directly from the downloaded data. It then automatically organizes the models into your desktop's local `~/stretch_user/<robot_id>/calibration_gripper` directory, keeping both machines in sync. It also copies the robot's camera calibration (`calibration_rgb_head_camera.yaml`, the intrinsics of the head and gripper cameras) into `~/stretch_user/<robot_id>/calibration_cameras`. `stretch_send_gripper_and_head_images_with_joint_states` also sends this calibration with every message under `camera_calibration`, so receivers have it without syncing.
+
+### Running the Steps Individually
+`REx_calibrate_gripper_model` runs the following commands, which you can also run yourself, for example to refit a model to data you already captured.
+
+1. **Data collection.** Send high-resolution images and synchronized joint states, then, in a separate terminal, run the data collection, which generates a timestamped `calib_dir` containing the raw YAML data:
+   ```bash
+   stretch_send_gripper_images_and_joint_states --resolution 800
+   ```
+   ```bash
+   stretch_capture_gripper_data
+   ```
+
+2. **Fit the kinematic model** to the data that you just collected:
+   ```bash
+   stretch_fit_fingertip_model <calib_dir>
+   ```
+   *Motivation:* This script uses robust RANSAC to fit a generic plane to the fingertip trajectories, then uses univariate splines to smoothly map the actuator's kinematic state (i.e., `pos_pct`) to kinematic predictions of the fingertips' frames of reference. It saves the model in `calib_dir` and copies it to `latest_model_planar.yaml` in your robot's `$HELLO_FLEET_PATH/$HELLO_FLEET_ID/calibration_gripper/` directory.
+
+3. **Fit the mirror transforms.** To robustly predict one fingertip from the other (in case one is occluded), estimate mirror transforms that predict the right fingertip's frame from the left's and vice versa:
+   ```bash
+   stretch_fit_mirror_transforms [<model_path>]
+   ```
+   *Motivation:* This computes the SE(3) mirror symmetries of the gripper mechanism. It saves them next to the model and copies them to `latest_mirror_transforms.yaml` in the fleet calibration directory. Without a model path, it uses `latest_model_planar.yaml`.
+
+4. **Render the inspection videos** in `calib_dir`:
+   ```bash
+   stretch_create_model_video [<model_path>]
+   stretch_create_calibration_video <calib_dir>
+   ```
 
 ---
 
@@ -219,7 +240,7 @@ Both of these commands visualize how the kinematically predicted fingertip poses
 
 ## Teleoperation
 
-You can teleoperate the robot's gripper using an Xbox-style gamepad connected to your remote desktop. This relies on the control logic provided by the `stretch4_flying_gripper_control` package.
+You can teleoperate the robot's gripper using an Xbox-style gamepad connected to your remote desktop. This relies on the control logic provided by the `hello-robot-stretch4-flying-gripper` package.
 
 ### Local Teleoperation
 
