@@ -30,7 +30,7 @@ def rotate_head_image_to_upright(img, head_camera_side):
     return img
 
 
-def run(use_remote_computer, display_scale, model_path=None, disable_rate_print=False, no_rotate_head=False,
+def run(display_scale, model_path=None, disable_rate_print=False, no_rotate_head=False,
         robot_ip=None, images_port=nu.DEFAULT_IMAGES_PORT):
     visualizer = None
     aruco_to_tips = None
@@ -46,7 +46,7 @@ def run(use_remote_computer, display_scale, model_path=None, disable_rate_print=
     socket.setsockopt(zmq.RCVHWM, 1)
     socket.setsockopt(zmq.CONFLATE, 1)
     
-    address = nu.connect_address(use_remote_computer, robot_ip, images_port)
+    address = nu.connect_address(robot_ip, images_port)
         
     print(f"Connecting ZMQ Subscriber to {address}")
     socket.connect(address)
@@ -232,14 +232,13 @@ def main():
     nu.add_network_args(parser, ports=['images'], connect_to='robot')
 
     args = parser.parse_args()
-    nu.check_network_args(parser, args)
 
     if args.model is None:
         args.model = cu.get_default_model_path()
         if args.model:
             print(f"No model path provided. Defaulting to fleet calibration: {args.model}")
             
-    run(args.remote, args.display_scale, args.model, args.disable_rate_print, args.no_rotate_head,
+    run(args.display_scale, args.model, args.disable_rate_print, args.no_rotate_head,
         robot_ip=args.robot_ip, images_port=args.images_port)
 
 

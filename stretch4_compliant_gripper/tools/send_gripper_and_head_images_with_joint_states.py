@@ -419,10 +419,10 @@ def describe_exposure(exposure_us, iso):
     return 'auto' if exposure_us is None else f'manual {exposure_us} us, ISO {iso}'
 
 
-def run(use_remote_computer, wrist_camera_side, head_camera_sides,
+def run(wrist_camera_side, head_camera_sides,
          wrist_image_size, head_image_size, wrist_compress, head_compress, wrist_fps, head_fps, oak_buffer_size,
          camera_calibration_path=None, wrist_exposure_us=None, wrist_iso=None, head_exposure_us=None, head_iso=None,
-         images_port=nu.DEFAULT_IMAGES_PORT, network_debug=False):
+         remote=False, images_port=nu.DEFAULT_IMAGES_PORT, network_debug=False):
     print("Starting Robot Client...")
     robot = rc.RobotClient()
     robot.startup()
@@ -466,7 +466,7 @@ def run(use_remote_computer, wrist_camera_side, head_camera_sides,
         socket.setsockopt(zmq.SNDHWM, 1)
         socket.setsockopt(zmq.RCVHWM, 1)
         
-        address = nu.bind_address(use_remote_computer, images_port)
+        address = nu.bind_address(remote, images_port)
             
         print(f"Binding ZMQ Publisher to {address}")
         socket.bind(address)
@@ -660,7 +660,6 @@ def main():
 
     nu.add_network_args(parser, ports=['images'])
     args = parser.parse_args()
-    nu.check_network_args(parser, args)
 
     # Process Wrist Options
     if args.wrist_resolution not in WRIST_RES_MAP:
@@ -704,7 +703,6 @@ def main():
             print(f"Warning: a {name} exposure of {exposure_us} us is longer than a frame at {fps} fps; its frame rate will drop.")
 
     run(
-        use_remote_computer=args.remote,
         wrist_camera_side=args.wrist_camera,
         head_camera_sides=head_camera_sides,
         wrist_image_size=wrist_image_size,
@@ -720,7 +718,8 @@ def main():
         head_exposure_us=args.head_exposure_us,
         head_iso=args.head_iso,
         images_port=args.images_port,
-        network_debug=args.network_debug
+        network_debug=args.network_debug,
+        remote=args.remote
     )
 
 

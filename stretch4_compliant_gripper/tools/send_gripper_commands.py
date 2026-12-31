@@ -12,7 +12,6 @@ def main():
     parser = argparse.ArgumentParser(description='Send Gripper-centric Commands via ZMQ')
     nu.add_network_args(parser, ports=['cmd'])
     args = parser.parse_args()
-    nu.check_network_args(parser, args)
 
     print("Initializing Gamepad Mapper...")
     try:

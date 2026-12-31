@@ -28,7 +28,7 @@ def find_closest_joint_state(joint_state_history, target_ts):
     min_idx = np.argmin(time_diffs)
     return joint_state_history[min_idx]
 
-def run(use_remote_computer, args, model_path=None, use_robot_state=False, display_scale=1.0, disable_suction_cups=False, side='both', swept_volume_to_pos=None, swept_volume_sampling_method='pos_pct', swept_volume_samples=30, swept_volume_mesh_visibility=1.0,
+def run(args, model_path=None, use_robot_state=False, display_scale=1.0, disable_suction_cups=False, side='both', swept_volume_to_pos=None, swept_volume_sampling_method='pos_pct', swept_volume_samples=30, swept_volume_mesh_visibility=1.0,
         robot_ip=None, images_port=nu.DEFAULT_IMAGES_PORT):
     validator = None
     if model_path is not None:
@@ -58,7 +58,7 @@ def run(use_remote_computer, args, model_path=None, use_robot_state=False, displ
     socket.setsockopt(zmq.RCVHWM, 1)
     socket.setsockopt(zmq.CONFLATE, 1)
     
-    address = nu.connect_address(use_remote_computer, robot_ip, images_port)
+    address = nu.connect_address(robot_ip, images_port)
         
     print(f"Connecting ZMQ Subscriber to {address}")
     socket.connect(address)
@@ -235,14 +235,11 @@ def main():
     nu.add_network_args(parser, ports=['images'], connect_to='robot')
 
     args = parser.parse_args()
-    nu.check_network_args(parser, args)
 
     if args.model is None:
         args.model = cu.get_default_model_path()
         if args.model:
             print(f"No model path provided. Defaulting to fleet calibration: {args.model}")
-    
-    use_remote_computer = args.remote
     model_path = args.model
     use_robot_state = args.use_robot_state
     swept_volume_to_pos = args.swept_volume_to_pos
@@ -250,7 +247,7 @@ def main():
     swept_volume_samples = args.swept_volume_samples
     swept_volume_mesh_visibility = args.swept_volume_mesh_visibility
     
-    run(use_remote_computer, args, model_path=model_path, use_robot_state=use_robot_state, display_scale=args.display_scale, disable_suction_cups=args.disable_suction_cups, side=args.side, swept_volume_to_pos=swept_volume_to_pos, swept_volume_sampling_method=swept_volume_sampling_method, swept_volume_samples=swept_volume_samples, swept_volume_mesh_visibility=swept_volume_mesh_visibility,
+    run(args, model_path=model_path, use_robot_state=use_robot_state, display_scale=args.display_scale, disable_suction_cups=args.disable_suction_cups, side=args.side, swept_volume_to_pos=swept_volume_to_pos, swept_volume_sampling_method=swept_volume_sampling_method, swept_volume_samples=swept_volume_samples, swept_volume_mesh_visibility=swept_volume_mesh_visibility,
         robot_ip=args.robot_ip, images_port=args.images_port)
 
 

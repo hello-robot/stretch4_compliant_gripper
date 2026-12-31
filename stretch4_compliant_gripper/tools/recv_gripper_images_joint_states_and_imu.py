@@ -30,7 +30,7 @@ from stretch4_compliant_gripper.fingertip_visualizer import FingertipVisualizer
 from stretch4_compliant_gripper import aruco_to_fingertips as af
 
 
-def run_low_latency_mode(use_remote_computer, tap_threshold=2.5, robot_ip=None, telemetry_port=nu.DEFAULT_TELEMETRY_PORT):
+def run_low_latency_mode(tap_threshold=2.5, robot_ip=None, telemetry_port=nu.DEFAULT_TELEMETRY_PORT):
     """
     Direct subscriber to Tier 1 fast telemetry channel (--telemetry_port).
     Receives ~100 Hz IMU and joint states with ~4 ms latency for closed-loop control.
@@ -42,7 +42,7 @@ def run_low_latency_mode(use_remote_computer, tap_threshold=2.5, robot_ip=None, 
     socket.setsockopt(zmq.RCVHWM, 1)
     socket.setsockopt(zmq.CONFLATE, 1)
     
-    address = nu.connect_address(use_remote_computer, robot_ip, telemetry_port)
+    address = nu.connect_address(robot_ip, telemetry_port)
     print(f"[Low-Latency Mode] Connecting to Tier 1 Telemetry stream at {address}...")
     socket.connect(address)
     
@@ -101,12 +101,12 @@ def run_low_latency_mode(use_remote_computer, tap_threshold=2.5, robot_ip=None, 
         print("\nExited low-latency telemetry receiver.")
 
 
-def run(use_remote_computer, display_scale, model_path=None, disable_rate_print=False,
+def run(display_scale, model_path=None, disable_rate_print=False,
          tap_threshold=2.5, low_latency_mode=False, no_gui=False,
          robot_ip=None, images_port=nu.DEFAULT_IMAGES_PORT, telemetry_port=nu.DEFAULT_TELEMETRY_PORT):
     
     if low_latency_mode:
-        run_low_latency_mode(use_remote_computer, tap_threshold=tap_threshold,
+        run_low_latency_mode(tap_threshold=tap_threshold,
                              robot_ip=robot_ip, telemetry_port=telemetry_port)
         return
 
@@ -132,7 +132,7 @@ def run(use_remote_computer, display_scale, model_path=None, disable_rate_print=
     socket.setsockopt(zmq.RCVHWM, 1)
     socket.setsockopt(zmq.CONFLATE, 1)
     
-    address = nu.connect_address(use_remote_computer, robot_ip, images_port)
+    address = nu.connect_address(robot_ip, images_port)
     print(f"Connecting ZMQ Subscriber to {address}")
     socket.connect(address)
 
@@ -328,7 +328,6 @@ def main():
     nu.add_network_args(parser, ports=['images', 'telemetry'], connect_to='robot')
 
     args = parser.parse_args()
-    nu.check_network_args(parser, args)
 
     if args.model is None and not args.low_latency_mode:
         args.model = cu.get_default_model_path()
@@ -336,7 +335,6 @@ def main():
             print(f"No model path provided. Defaulting to fleet calibration: {args.model}")
 
     run(
-        use_remote_computer=args.remote,
         display_scale=args.display_scale,
         model_path=args.model,
         disable_rate_print=args.disable_rate_print,

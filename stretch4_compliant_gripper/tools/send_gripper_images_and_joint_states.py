@@ -102,8 +102,8 @@ class RobotStatePoller:
             return history
 
 
-def run(use_remote_computer, device_id, center_device_id, use_gripper, use_center, image_size, compress, auto_fps, oak_buffer_size,
-        images_port=nu.DEFAULT_IMAGES_PORT, network_debug=False):
+def run(device_id, center_device_id, use_gripper, use_center, image_size, compress, auto_fps, oak_buffer_size,
+        remote=False, images_port=nu.DEFAULT_IMAGES_PORT, network_debug=False):
     print("Starting Robot Client...")
     robot = rc.RobotClient()
     robot.startup()
@@ -124,7 +124,7 @@ def run(use_remote_computer, device_id, center_device_id, use_gripper, use_cente
         socket.setsockopt(zmq.SNDHWM, 1)
         socket.setsockopt(zmq.RCVHWM, 1)
         
-        address = nu.bind_address(use_remote_computer, images_port)
+        address = nu.bind_address(remote, images_port)
             
         print(f"Binding ZMQ Publisher to {address}")
         socket.bind(address)
@@ -237,11 +237,8 @@ def main():
     add_camera_args(parser)
     nu.add_network_args(parser, ports=['images'])
     args = parser.parse_args()
-    nu.check_network_args(parser, args)
 
     image_size, auto_fps = process_camera_args(args)
-
-    use_remote_computer = args.remote
     use_both = args.both
     use_center = args.center or use_both
     use_gripper = not args.center or use_both
@@ -253,8 +250,8 @@ def main():
         if args.device and not args.center_device:
             center_device_id = device_id
             
-    run(use_remote_computer, device_id, center_device_id, use_gripper, use_center, image_size, not args.disable_compression, auto_fps, args.oak_buffer_size,
-        images_port=args.images_port, network_debug=args.network_debug)
+    run(device_id, center_device_id, use_gripper, use_center, image_size, not args.disable_compression, auto_fps, args.oak_buffer_size,
+        remote=args.remote, images_port=args.images_port, network_debug=args.network_debug)
 
 
 if __name__ == '__main__':

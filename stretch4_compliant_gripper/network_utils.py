@@ -2,21 +2,19 @@
 Command-line networking options shared by the scripts that stream gripper data
 and commands over ZeroMQ between the robot and a remote computer.
 
-By default every script talks over 127.0.0.1, so senders and receivers run on the
-same machine. To go over the network instead:
-
-  - a script that connects is given the IP address of the machine it connects to,
-    with --robot_ip or --remote_computer_ip;
-  - a script that only publishes (binds) is given -r/--remote, and then listens on
-    all interfaces.
+A script that publishes (binds) opens a port and waits for receivers to connect.
+It listens only on 127.0.0.1, so only receivers on the same machine can connect,
+unless it is given -r/--remote, which makes it listen on all network interfaces so
+a remote computer can connect too. A script that subscribes (connects) connects to
+127.0.0.1 unless it is given the IP address of the machine it connects to, with
+--robot_ip or --remote_computer_ip.
 
 Typical use in a script:
 
     parser = argparse.ArgumentParser()
     nu.add_network_args(parser, ports=['images'], connect_to='robot')
     args = parser.parse_args()
-    nu.check_network_args(parser, args)  # sets args.remote when --robot_ip is given
-    address = nu.connect_address(args.remote, args.robot_ip, args.images_port)
+    address = nu.connect_address(args.robot_ip, args.images_port)
 """
 import subprocess
 
@@ -47,33 +45,29 @@ def add_network_args(parser, ports, connect_to=None):
     """
     Adds a "Networking" argument group to an argparse parser:
 
-      -r/--remote             use the network instead of 127.0.0.1; implied by
-                              --robot_ip / --remote_computer_ip
+      -r/--remote             only for scripts that connect to no one (connect_to
+                              empty): listen on all network interfaces instead
+                              of only on 127.0.0.1
       --robot_ip / --remote_computer_ip
                               IP of each machine in connect_to ('robot' and/or
-                              'remote_computer'); giving one uses the network
+                              'remote_computer'); without it, 127.0.0.1
       --cmd_port, --images_port, --telemetry_port
                               one per entry of ports ('cmd', 'images', 'telemetry')
       --network_debug         print the active network interfaces at startup
-
-    Call check_network_args() after parsing: it sets args.remote when a peer IP is given.
     """
     if isinstance(connect_to, str):
         connect_to = [connect_to]
     connect_to = connect_to or []
 
     group = parser.add_argument_group('Networking')
-    if connect_to:
-        peers = ' and '.join(_PEER_ARGS[peer][0] for peer in connect_to)
-        remote_help = f'Use the network instead of {LOCALHOST}. Not needed: implied by {peers}.'
-    else:
-        remote_help = f'Listen on all network interfaces so a remote computer can connect, instead of only on {LOCALHOST}.'
-    group.add_argument('-r', '--remote', action='store_true', help=remote_help)
-
+    if not connect_to:
+        group.add_argument('-r', '--remote', action='store_true',
+                           help=f'Listen on all network interfaces so a remote computer can connect, '
+                                f'instead of only on {LOCALHOST} (this computer).')
     for peer in connect_to:
         flag, name = _PEER_ARGS[peer]
         group.add_argument(flag, type=str, default=None,
-                           help=f'IP address of the {name}. Connects over the network instead of over {LOCALHOST}.')
+                           help=f'IP address of the {name} to connect to (default: {LOCALHOST}, this computer).')
 
     for port in ports:
         flag, default, description = _PORT_ARGS[port]
@@ -84,33 +78,14 @@ def add_network_args(parser, ports, connect_to=None):
                        help='Print the active network interfaces at startup.')
 
 
-def check_network_args(parser, args):
-    """
-    Sets args.remote when the script was given a peer IP (--robot_ip or
-    --remote_computer_ip), and exits with a usage error if it is to use the
-    network but is missing a peer IP it needs.
-    """
-    peers = [(flag, name, getattr(args, flag.lstrip('-')))
-             for flag, name in _PEER_ARGS.values() if hasattr(args, flag.lstrip('-'))]
-    if any(ip is not None for _, _, ip in peers):
-        args.remote = True
-    if not getattr(args, 'remote', False):
-        return
-    for flag, name, ip in peers:
-        if ip is None:
-            parser.error(f'--remote requires {flag}, the IP address of the {name}.')
-
-
 def bind_address(remote, port):
-    """ZMQ address for a socket that binds: all interfaces with remote, otherwise 127.0.0.1."""
-    host = '*' if remote else LOCALHOST
-    return f'tcp://{host}:{port}'
+    """ZMQ address for a socket that binds: all network interfaces with remote, otherwise 127.0.0.1."""
+    return f'tcp://{"*" if remote else LOCALHOST}:{port}'
 
 
-def connect_address(remote, peer_ip, port):
-    """ZMQ address for a socket that connects: peer_ip with remote, otherwise 127.0.0.1."""
-    host = peer_ip if remote else LOCALHOST
-    return f'tcp://{host}:{port}'
+def connect_address(peer_ip, port):
+    """ZMQ address for a socket that connects: peer_ip, or 127.0.0.1 without one."""
+    return f'tcp://{peer_ip or LOCALHOST}:{port}'
 
 
 def print_network_info(ports=(), debug=False):
