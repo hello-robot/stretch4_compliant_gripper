@@ -7,16 +7,17 @@ import zmq
 import numpy as np
 import time
 
-from stretch4_gripper_modeling_and_control import gripper_networking as gn
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
-from stretch4_gripper_modeling_and_control import visualization_utils as vu
-from stretch4_gripper_modeling_and_control import telemetry_utils as tu
-from stretch4_gripper_modeling_and_control import calibration_utils as cu
-from visualize_fingertip_model import FingertipVisualizer
+from stretch4_compliant_gripper import network_utils as nu
+from stretch4_compliant_gripper import gripper_utils as gu
+from stretch4_compliant_gripper import visualization_utils as vu
+from stretch4_compliant_gripper import telemetry_utils as tu
+from stretch4_compliant_gripper import calibration_utils as cu
+from stretch4_compliant_gripper.fingertip_visualizer import FingertipVisualizer
 
-from stretch4_gripper_modeling_and_control import aruco_to_fingertips as af
+from stretch4_compliant_gripper import aruco_to_fingertips as af
 
-def main(use_remote_computer, display_scale, model_path=None, disable_rate_print=False):
+def run(use_remote_computer, display_scale, model_path=None, disable_rate_print=False,
+        robot_ip=None, images_port=nu.DEFAULT_IMAGES_PORT):
     visualizer = None
     aruco_to_tips = None
     if model_path is not None:
@@ -31,10 +32,7 @@ def main(use_remote_computer, display_scale, model_path=None, disable_rate_print
     socket.setsockopt(zmq.RCVHWM, 1)
     socket.setsockopt(zmq.CONFLATE, 1)
     
-    if use_remote_computer:
-        address = 'tcp://' + gn.robot_ip + ':' + str(gn.gripper_and_joints_port)
-    else:
-        address = 'tcp://127.0.0.1:' + str(gn.gripper_and_joints_port)
+    address = nu.connect_address(use_remote_computer, robot_ip, images_port)
         
     print(f"Connecting ZMQ Subscriber to {address}")
     socket.connect(address)
@@ -168,20 +166,26 @@ def main(use_remote_computer, display_scale, model_path=None, disable_rate_print
         cv2.destroyAllWindows()
         print("\nStopped receiving.")
 
-if __name__ == '__main__':
+def main():
     parser = argparse.ArgumentParser(
         prog='Receive Synced Gripper Images and Joint States',
         description='Display images combined with perfectly synchronized joint state telemetry.'
     )
-    parser.add_argument('-r', '--remote', action='store_true', help='Use this argument when running the code on a remote computer. Configure gripper_networking.py first.')
     parser.add_argument('--model', type=str, default=None, help='Path to the model planar YAML file. Activates kinematic visualization. If not provided, defaults to the latest fleet calibration model.')
     parser.add_argument('--disable-rate-print', action='store_true', help='Disable printing of the receiving rate and dropped messages.')
     vu.add_display_scale_argument(parser)
+    nu.add_network_args(parser, ports=['images'], connect_to='robot')
 
     args = parser.parse_args()
+    nu.check_network_args(parser, args)
 
     if args.model is None:
         args.model = cu.get_default_model_path()
         if args.model:
             print(f"No model path provided. Defaulting to fleet calibration: {args.model}")
-    main(args.remote, args.display_scale, args.model, args.disable_rate_print)
+    run(args.remote, args.display_scale, args.model, args.disable_rate_print,
+        robot_ip=args.robot_ip, images_port=args.images_port)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,9 +1,9 @@
 import numpy as np
 import cv2
 from scipy.spatial.transform import Rotation
-from visualize_fingertip_model import FingertipVisualizer
-from stretch4_gripper_modeling_and_control.fingertip_compliance_config import FingertipComplianceConfig
-from stretch4_gripper_modeling_and_control.aruco_to_fingertips import ArucoToFingertips
+from stretch4_compliant_gripper.fingertip_visualizer import FingertipVisualizer
+from stretch4_compliant_gripper.fingertip_compliance_config import FingertipComplianceConfig
+from stretch4_compliant_gripper.aruco_to_fingertips import ArucoToFingertips
 
 class ArucoKinematicValidator:
     def __init__(self, model_yaml_path, check_gripper=True):

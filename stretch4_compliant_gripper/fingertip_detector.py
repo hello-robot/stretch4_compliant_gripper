@@ -1,13 +1,13 @@
 import numpy as np
-from stretch4_gripper_modeling_and_control import aruco_detector as ad
-from stretch4_gripper_modeling_and_control import aruco_to_fingertips as af
-from stretch4_gripper_modeling_and_control import fingertip_filter as ff
-from stretch4_gripper_modeling_and_control.aruco_config import ArucoConfig
+from stretch4_compliant_gripper import aruco_detector as ad
+from stretch4_compliant_gripper import aruco_to_fingertips as af
+from stretch4_compliant_gripper import fingertip_filter as ff
+from stretch4_compliant_gripper.aruco_config import ArucoConfig
 
 class FingertipDetector:
     def __init__(self, marker_info=None, max_missing=0, smooth=False, validator=None):
         if marker_info is None:
-            from stretch4_gripper_modeling_and_control import aruco_marker_info
+            from stretch4_compliant_gripper import aruco_marker_info
             marker_info = aruco_marker_info.marker_info
             
         self.config = ArucoConfig()

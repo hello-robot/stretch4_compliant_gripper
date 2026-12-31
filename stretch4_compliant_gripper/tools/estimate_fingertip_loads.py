@@ -7,14 +7,14 @@ import cv2
 import zmq
 import numpy as np
 
-from stretch4_gripper_modeling_and_control import gripper_networking as gn
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
-from stretch4_gripper_modeling_and_control import gripper_camera as gc
-from recv_and_detect_fingertips import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
-from visualize_fingertip_model import FingertipVisualizer
-from stretch4_gripper_modeling_and_control.temporal_estimation import AdaptiveBaselineEstimator
-from stretch4_gripper_modeling_and_control import visualization_utils as vu
-from stretch4_gripper_modeling_and_control import calibration_utils as cu
+from stretch4_compliant_gripper import network_utils as nu
+from stretch4_compliant_gripper import gripper_utils as gu
+from stretch4_compliant_gripper import gripper_camera as gc
+from stretch4_compliant_gripper.fingertip_detector import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
+from stretch4_compliant_gripper.fingertip_visualizer import FingertipVisualizer
+from stretch4_compliant_gripper.temporal_estimation import AdaptiveBaselineEstimator
+from stretch4_compliant_gripper import visualization_utils as vu
+from stretch4_compliant_gripper import calibration_utils as cu
 
 def _old_draw_predicted_frames(predicted_fingertips, image, camera_info, axis_length_in_m=0.02, draw_origins=True):
     """Draw predicted frames with desaturated/darker colors compared to visually estimated frames."""
@@ -350,7 +350,6 @@ def draw_cross_hud_analysis(predicted_fingertips, vis_fingertips, image, visuali
 def main():
     parser = argparse.ArgumentParser(description='Estimate fingertip loads using visually tracked vs kinematically predicted frames.')
     parser.add_argument('--model', type=str, default=None, help='Path to the fingertip kinematic model YAML file. If not provided, defaults to the latest fleet calibration model.')
-    parser.add_argument('-r', '--remote', action='store_true', help='Use this argument when running on a remote computer.')
     parser.add_argument('--interpolate', action='store_true', help='Use linear interpolation for pos_pct instead of nearest neighbor.')
     parser.add_argument('--mode', type=str, choices=['magnitude', 'plane', 'cross_hud'], default='magnitude', help='Visualization and calculation mode')
     parser.add_argument('-t', '--temporal', action='store_true', help='Use temporal estimation for baseline instead of kinematic model')
@@ -359,7 +358,9 @@ def main():
     add_fingertip_detector_args(parser)
     vu.add_suction_cup_argument(parser)
     vu.add_display_scale_argument(parser)
+    nu.add_network_args(parser, ports=['images'], connect_to='robot')
     args = parser.parse_args()
+    nu.check_network_args(parser, args)
 
     if args.model is None:
         args.model = cu.get_default_model_path()
@@ -396,8 +397,7 @@ def main():
     socket.setsockopt(zmq.RCVHWM, 1)
     socket.setsockopt(zmq.CONFLATE, 1)
     
-    port = gn.gripper_and_joints_port
-    address = f"tcp://{gn.robot_ip if args.remote else '127.0.0.1'}:{port}"
+    address = nu.connect_address(args.remote, args.robot_ip, args.images_port)
     print(f"Connecting ZMQ Subscriber to {address}")
     socket.connect(address)
 

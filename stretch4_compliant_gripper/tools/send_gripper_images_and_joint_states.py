@@ -9,9 +9,9 @@ import numpy as np
 import copy
 
 import stretch4_body.robot.robot_client as rc
-from stretch4_gripper_modeling_and_control.gripper_camera import GripperCamera, add_camera_args, process_camera_args
-from stretch4_gripper_modeling_and_control import gripper_networking as gn
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
+from stretch4_compliant_gripper.gripper_camera import GripperCamera, add_camera_args, process_camera_args
+from stretch4_compliant_gripper import network_utils as nu
+from stretch4_compliant_gripper import gripper_utils as gu
 
 class RobotStatePoller:
     def __init__(self, robot):
@@ -102,7 +102,8 @@ class RobotStatePoller:
             return history
 
 
-def main(use_remote_computer, device_id, center_device_id, use_gripper, use_center, image_size, compress, auto_fps, oak_buffer_size):
+def run(use_remote_computer, device_id, center_device_id, use_gripper, use_center, image_size, compress, auto_fps, oak_buffer_size,
+        images_port=nu.DEFAULT_IMAGES_PORT, network_debug=False):
     print("Starting Robot Client...")
     robot = rc.RobotClient()
     robot.startup()
@@ -123,15 +124,12 @@ def main(use_remote_computer, device_id, center_device_id, use_gripper, use_cent
         socket.setsockopt(zmq.SNDHWM, 1)
         socket.setsockopt(zmq.RCVHWM, 1)
         
-        if use_remote_computer:
-            address = 'tcp://*:' + str(gn.gripper_and_joints_port)
-        else:
-            address = 'tcp://127.0.0.1:' + str(gn.gripper_and_joints_port)
+        address = nu.bind_address(use_remote_computer, images_port)
             
         print(f"Binding ZMQ Publisher to {address}")
         socket.bind(address)
         
-        gn.print_network_info()
+        nu.print_network_info(ports=[images_port], debug=network_debug)
         
         M_right, D_right = None, None
         if use_gripper:
@@ -227,18 +225,19 @@ def main(use_remote_computer, device_id, center_device_id, use_gripper, use_cent
         robot.stop()
         print("\nStopped transmitting.")
 
-if __name__ == '__main__':
+def main():
     parser = argparse.ArgumentParser(
         prog='Send Synced Gripper Images and Joint States',
         description='Send images and perfectly synchronized joint state histories via ZMQ.'
     )
-    parser.add_argument('-r', '--remote', action='store_true', help='Use this argument when allowing a remote computer to receive images. Configure gripper_networking.py first.')
     parser.add_argument("--device", type=str, default=None, help="Camera device name or USB port (e.g., '3.4.3.1'). If not specified, automatically searches and uses cached device info.")
     parser.add_argument("--center_device", type=str, default=None, help="Center camera device name or USB port (e.g., '3.1'). If not specified, automatically searches and uses cached device info.")
     parser.add_argument('-c', '--center', action='store_true', help='Use the center RGB camera instead of the gripper camera.')
     parser.add_argument('-b', '--both', action='store_true', help='Use both the gripper and center RGB cameras.')
     add_camera_args(parser)
+    nu.add_network_args(parser, ports=['images'])
     args = parser.parse_args()
+    nu.check_network_args(parser, args)
 
     image_size, auto_fps = process_camera_args(args)
 
@@ -254,4 +253,9 @@ if __name__ == '__main__':
         if args.device and not args.center_device:
             center_device_id = device_id
             
-    main(use_remote_computer, device_id, center_device_id, use_gripper, use_center, image_size, not args.disable_compression, auto_fps, args.oak_buffer_size)
+    run(use_remote_computer, device_id, center_device_id, use_gripper, use_center, image_size, not args.disable_compression, auto_fps, args.oak_buffer_size,
+        images_port=args.images_port, network_debug=args.network_debug)
+
+
+if __name__ == '__main__':
+    main()

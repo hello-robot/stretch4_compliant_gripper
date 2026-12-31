@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 import time
 from scipy.spatial.transform import Rotation as R
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
+from stretch4_compliant_gripper import gripper_utils as gu
 
 # Coordinate transformation: Camera frame (RDF) -> Gripper frame (FLU)
 # Camera: +X=Right, +Y=Down, +Z=Forward (optical axis)

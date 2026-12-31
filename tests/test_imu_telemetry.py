@@ -11,7 +11,7 @@ import time
 import zmq
 from scipy.spatial.transform import Rotation as R
 
-from stretch4_gripper_modeling_and_control import telemetry_utils as tu
+from stretch4_compliant_gripper import telemetry_utils as tu
 
 
 class TestIMUCoordinatesAndTransforms(unittest.TestCase):
@@ -215,9 +215,9 @@ class TestZeroMQRoundTrip(unittest.TestCase):
 class TestSoundFeedback(unittest.TestCase):
     def test_sound_player_initialization_and_play(self):
         """Verify SoundPlayer loads point_score.wav and dispatches playback without errors."""
-        from demo_imu_bump_sound import SoundPlayer
+        from stretch4_compliant_gripper.tools.demo_imu_bump_sound import SoundPlayer
 
-        player = SoundPlayer(sound_path='sounds/point_score.wav', volume=0.5)
+        player = SoundPlayer(sound_path='point_score.wav', volume=0.5)
         self.assertEqual(player.play_count, 0)
         self.assertTrue(player.has_pygame or os.path.exists(player.sound_path))
 

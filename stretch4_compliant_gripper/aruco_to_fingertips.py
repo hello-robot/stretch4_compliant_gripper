@@ -4,7 +4,7 @@ import os
 import errno
 import yourdfpy as urdf_loader
 import cv2
-from stretch4_gripper_modeling_and_control import gripper_camera as gc
+from stretch4_compliant_gripper import gripper_camera as gc
 
 def load_urdf(file_name):
     if not os.path.isfile(file_name):

@@ -8,11 +8,11 @@ import numpy as np
 import rerun as rr
 from scipy.interpolate import BSpline
 from scipy.spatial.transform import Rotation
-from stretch4_gripper_modeling_and_control.aruco_to_fingertips import ArucoToFingertips
-from stretch4_gripper_modeling_and_control import calibration_utils as cu
-from stretch4_gripper_modeling_and_control import visualization_utils as vu
+from stretch4_compliant_gripper.aruco_to_fingertips import ArucoToFingertips
+from stretch4_compliant_gripper import calibration_utils as cu
+from stretch4_compliant_gripper import visualization_utils as vu
 
-from stretch4_gripper_modeling_and_control.fingertip_visualizer import FingertipVisualizer
+from stretch4_compliant_gripper.fingertip_visualizer import FingertipVisualizer
 
 
 def draw_axes(entity_path, T, size=0.02, radius=0.001, static=False):
@@ -118,7 +118,7 @@ def main():
     rr.log("world/3d_plane/normal", rr.Arrows3D(origins=[c], vectors=[[0, 0, 0.02]], colors=[[255, 255, 0]], radii=0.001), static=True) # Yellow normal
 
     if not args.disable_suction_cups:
-        from stretch4_gripper_modeling_and_control.aruco_to_fingertips import suctioncup_height, suctioncup_sphere_radius, cylinder_radius, ArucoToFingertips
+        from stretch4_compliant_gripper.aruco_to_fingertips import suctioncup_height, suctioncup_sphere_radius, cylinder_radius, ArucoToFingertips
         
         a2f = ArucoToFingertips()
         current_height = a2f.default_height_above_mounting_surface if a2f.default_height_above_mounting_surface is not None else 0.0

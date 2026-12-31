@@ -5,11 +5,10 @@ import argparse
 import tempfile
 import shutil
 import yaml
-from stretch4_gripper_modeling_and_control.gripper_networking import robot_ip
 
 def main():
     parser = argparse.ArgumentParser(description="Sync gripper calibration models and camera calibration from the robot to the local desktop.")
-    parser.add_argument('--ip', type=str, default=robot_ip, help="The IP address of the robot")
+    parser.add_argument('--robot_ip', '--ip', dest='ip', type=str, required=True, help="The IP address of the robot")
     parser.add_argument('--user', type=str, default='hello-robot', help="The SSH user for the robot")
     args = parser.parse_args()
 

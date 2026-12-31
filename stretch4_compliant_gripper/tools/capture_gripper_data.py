@@ -8,10 +8,10 @@ import numpy as np
 import cv2
 import argparse
 import stretch4_body.robot.robot_client as rc
-from stretch4_gripper_modeling_and_control import gripper_networking as gn
-from stretch4_gripper_modeling_and_control import telemetry_utils as tu
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
-from recv_and_detect_fingertips import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
+from stretch4_compliant_gripper import network_utils as nu
+from stretch4_compliant_gripper import telemetry_utils as tu
+from stretch4_compliant_gripper import gripper_utils as gu
+from stretch4_compliant_gripper.fingertip_detector import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
 
 def format_se3(se3_obj):
     """Convert an SE3 numpy matrix or dictionary (including nested ones) to a list of lists for YAML formatting."""
@@ -28,6 +28,8 @@ def format_se3(se3_obj):
 def main():
     parser = argparse.ArgumentParser(description='Collect synchronized gripper and camera data.')
     add_fingertip_detector_args(parser)
+    parser.add_argument('--images_port', type=int, default=nu.DEFAULT_IMAGES_PORT,
+                        help=f'Port for gripper images and joint states (default: {nu.DEFAULT_IMAGES_PORT}).')
     args = parser.parse_args()
 
     # Initialize the robot
@@ -70,12 +72,12 @@ def main():
     socket.setsockopt(zmq.CONFLATE, 1)
 
     # Use local gripper and joints port
-    address = 'tcp://127.0.0.1:' + str(gn.gripper_and_joints_port)
+    address = nu.connect_address(False, None, args.images_port)
     print(f"Connecting ZMQ Subscriber to {address}")
     socket.connect(address)
     
     # Wait for the first message to guarantee the stream is active
-    print("Waiting for camera stream... (Ensure send_gripper_images_and_joint_states.py is running)")
+    print("Waiting for camera stream... (Ensure stretch_send_gripper_images_and_joint_states is running)")
     try:
         # Use blocking recv
         first_msg = socket.recv_pyobj()
@@ -91,7 +93,7 @@ def main():
     if first_js is not None and gu.gripper_position(first_js.get('gripper'), pos_key) is None:
         import sys
         print(f"Error: The camera stream's joint states do not report '{pos_key}' for the {gripper_joint}. "
-              f"Restart the sender with the latest version of send_gripper_images_and_joint_states.py.")
+              f"Restart the sender with the latest version of stretch_send_gripper_images_and_joint_states.")
         robot.stop()
         sys.exit(1)
 

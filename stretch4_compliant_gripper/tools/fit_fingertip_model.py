@@ -12,7 +12,7 @@ import shutil
 from scipy.interpolate import UnivariateSpline
 from scipy.spatial.transform import Rotation
 
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
+from stretch4_compliant_gripper import gripper_utils as gu
 
 
 def robust_plane_fit(points, distance_threshold=0.005, max_iterations=1000):

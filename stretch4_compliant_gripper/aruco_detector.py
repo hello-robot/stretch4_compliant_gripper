@@ -3,7 +3,7 @@
 import cv2
 import numpy as np
 import cv2.aruco as aruco
-from stretch4_gripper_modeling_and_control import aruco_config
+from stretch4_compliant_gripper import aruco_config
 
 _module_a_to_f = None
 _module_finger_rots = None
@@ -11,7 +11,7 @@ _module_finger_rots = None
 def get_finger_rots():
     global _module_a_to_f, _module_finger_rots
     if _module_finger_rots is None:
-        from stretch4_gripper_modeling_and_control import aruco_to_fingertips as af
+        from stretch4_compliant_gripper import aruco_to_fingertips as af
         _module_a_to_f = af.ArucoToFingertips(default_height_above_mounting_surface=af.suctioncup_height['cup_bottom'])
         _module_finger_rots = _module_a_to_f.get_rotations()
     return _module_finger_rots

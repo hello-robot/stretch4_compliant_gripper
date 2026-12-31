@@ -9,9 +9,9 @@ import numpy as np
 import cv2
 import subprocess
 
-from recv_and_detect_fingertips import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
-from stretch4_gripper_modeling_and_control import visualization_utils as vu
-from stretch4_gripper_modeling_and_control import gripper_utils as gu
+from stretch4_compliant_gripper.fingertip_detector import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
+from stretch4_compliant_gripper import visualization_utils as vu
+from stretch4_compliant_gripper import gripper_utils as gu
 
 def main():
     parser = argparse.ArgumentParser(description='Create a calibration video from raw images and YAML data.')

@@ -39,7 +39,7 @@ def apply_display_scale(image, scale, camera_info=None):
     return scaled_image
 
 import numpy as np
-from stretch4_gripper_modeling_and_control import gripper_camera as gc
+from stretch4_compliant_gripper import gripper_camera as gc
 
 def draw_predicted_frames(predicted_fingertips, image, camera_info, axis_length_in_m=0.02, draw_origins=True):
     """Draw predicted frames with desaturated/darker colors compared to visually estimated frames."""
