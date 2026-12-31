@@ -11,6 +11,7 @@ from stretch4_body.core.robot_params import RobotParams
 
 from stretch4_flying_gripper.kinematic_controller import KinematicController
 from stretch4_gripper_modeling_and_control import gripper_networking as gn
+from stretch4_gripper_modeling_and_control import gripper_utils as gu
 from stretch4_flying_gripper import teleop_config
 
 def main():
@@ -69,12 +70,24 @@ def main():
         pjg_low, pjg_high = ParallelGripperMetadata().command_range
         # Scale SG4 pct (100 pct of travel) to the same fraction of PJG aperture travel
         pct_to_gripper_units = (pjg_high - pjg_low) / 100.0
+        gamepad_step = 60.0 * pct_to_gripper_units
     else:
+        # Remote pos_pct and pos_pct_disp commands are in the fitted stretch gripper's own
+        # pct, the same units it reports in its joint states and its calibrated fingertip
+        # model uses, so they pass through unchanged.
         pct_to_gripper_units = 1.0
+        # The gamepad step was tuned on SG4 V1, whose pct span is 400 (-100 to 300 pct).
+        # Scale it to the fitted gripper's span, so SG4 V2 (-100 to ~1056 pct) moves the
+        # same fraction of its travel per OPEN/CLOSE command.
+        sg_closed, sg_open = gu.get_gripper_info(gripper_joint)['position_range']
+        gamepad_step = 60.0 * (sg_open - sg_closed) / 400.0
     print(f"Gripper joint: {gripper_joint}")
+    fitted_gripper = gu.get_fitted_gripper_info()
+    if fitted_gripper:
+        print(f"Gripper: {gu.describe_gripper(fitted_gripper)}")
 
-    gripper_close_step = -60.0 * pct_to_gripper_units
-    gripper_open_step = 60.0 * pct_to_gripper_units
+    gripper_close_step = -gamepad_step
+    gripper_open_step = gamepad_step
     
     # Store time to implement safety timeout
     last_cmd_time = time.time()

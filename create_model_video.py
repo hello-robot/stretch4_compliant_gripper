@@ -13,6 +13,7 @@ from visualize_fingertip_model import FingertipVisualizer
 from recv_and_detect_fingertips import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
 from stretch4_gripper_modeling_and_control import visualization_utils as vu
 from stretch4_gripper_modeling_and_control import calibration_utils as cu
+from stretch4_gripper_modeling_and_control import gripper_utils as gu
 
 def main():
     parser = argparse.ArgumentParser(description='Generate a video visualizing model predictions on raw calibration images.')
@@ -35,7 +36,7 @@ def main():
         print(f"File not found: {model_path}")
         sys.exit(1)
 
-    model = FingertipVisualizer(model_path)
+    model = FingertipVisualizer(model_path, check_gripper=False)  # Offline: inspects the model, not the robot's gripper
     
     with open(model_path, 'r') as f:
         data = yaml.safe_load(f)
@@ -78,10 +79,11 @@ def main():
             phase_data = yaml.safe_load(f)
             
         dataset = phase_data.get('data', [])
+        pos_key = gu.gripper_info_from_metadata(phase_data.get('metadata'))['position_key']
         img_num_to_pos = {}
         for row in dataset:
-            pos_pct_before = row.get('gripper_status_before', {}).get('pos_pct')
-            pos_pct_after = row.get('gripper_status_after', {}).get('pos_pct')
+            pos_pct_before = row.get('gripper_status_before', {}).get(pos_key)
+            pos_pct_after = row.get('gripper_status_after', {}).get(pos_key)
             if pos_pct_before is not None and pos_pct_after is not None:
                 img_num_to_pos[row['image_number']] = (pos_pct_before + pos_pct_after) / 2.0
                 
@@ -121,7 +123,7 @@ def main():
             model_img = detector.draw_fingertip_frames(pred_frames, img.copy(), rgb_camera_info)
             
             font = cv2.FONT_HERSHEY_SIMPLEX
-            cv2.putText(model_img, f"MODEL PRED | pos_pct: {pos_pct:.2f}", (10, 30), font, 0.7, (255, 100, 0), 2, cv2.LINE_AA)
+            cv2.putText(model_img, f"MODEL PRED | {pos_key}: {pos_pct:.2f}", (10, 30), font, 0.7, (255, 100, 0), 2, cv2.LINE_AA)
             if 'left' in pred_frames and 'right' in pred_frames:
                 dist = np.linalg.norm(pred_frames['left']['pos'] - pred_frames['right']['pos']) * 1000.0
                 cv2.putText(model_img, f"Pred Dist: {dist:.0f} mm", (10, 60), font, 0.7, (255, 100, 0), 2, cv2.LINE_AA)

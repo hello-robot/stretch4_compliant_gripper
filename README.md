@@ -86,6 +86,16 @@ python3 capture_gripper_data.py
 ```
 This automatically exercises the gripper through its full range of motion while recording synchronized joint states and ArUco visual estimations. It generates a timestamped `calib_dir` containing the raw YAML data.
 
+Calibration supports every gripper the robot can have fitted, and reads which one is fitted, and its range of motion, from `stretch4_body`:
+
+| Gripper | Position the model uses | Range |
+|---|---|---|
+| Stretch Gripper (SG4) V1, servo ID 23 | `pos_pct` | -100 to 300 |
+| Stretch Gripper (SG4) V2, servo ID 26 | `pos_pct` | -100 to ~1056 |
+| Parallel Jaw Gripper (PJG/PG4) | `pos_mm` | 0 to 76.5 |
+
+The calibration data and the fitted model record the gripper they were calibrated with, and a model can only be used with that gripper: recalibrate after changing grippers. Models calibrated before this was recorded are treated as SG4 V1 models, so they cannot be used on a robot with an SG4 V2. Scripts that use a model with the robot refuse to run, with a `GripperModelMismatchError`, if the robot has a different gripper. They check against the robot params on the computer they run on, and against the gripper that the `send_*` scripts report with every message. Tools that only inspect a model (`visualize_fingertip_model.py`, `create_model_video.py`, `fit_mirror_transforms.py`) do not check.
+
 ### 2. Fit the Kinematic Model
 Once data is collected, fit the kinematic model to the data that you just collected:
 ```bash

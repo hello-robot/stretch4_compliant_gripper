@@ -7,8 +7,9 @@ class SweptVolumeModel:
         """
         kinematic_model: FingertipVisualizer instance
         side: 'left' or 'right'
-        start_cfg: float (pos_pct) or dict (visual frame containing 'pos', 'x_axis', 'y_axis', 'z_axis')
-        end_cfg: float (pos_pct) or dict
+        start_cfg: float (gripper position in the model's units: pos_pct for SG4, pos_mm for PJG)
+                   or dict (visual frame containing 'pos', 'x_axis', 'y_axis', 'z_axis')
+        end_cfg: float (gripper position) or dict
         """
         self.model = kinematic_model
         self.side = side
@@ -37,7 +38,7 @@ class SweptVolumeModel:
         self.slerp = Slerp(key_times, key_rots)
 
     def _process_cfg(self, cfg):
-        search_pcts = np.linspace(-100, 300, 401)
+        search_pcts = self.model.position_samples(401)
         if isinstance(cfg, (int, float)):
             pct = float(cfg)
             pos, rot = self.model.predict(self.side, pct)

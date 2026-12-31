@@ -11,6 +11,7 @@ import subprocess
 
 from recv_and_detect_fingertips import FingertipDetector, add_fingertip_detector_args, process_fingertip_detector_args
 from stretch4_gripper_modeling_and_control import visualization_utils as vu
+from stretch4_gripper_modeling_and_control import gripper_utils as gu
 
 def main():
     parser = argparse.ArgumentParser(description='Create a calibration video from raw images and YAML data.')
@@ -67,6 +68,7 @@ def main():
             
         dataset = phase_data.get('data', [])
         if not dataset: continue
+        pos_key = gu.gripper_info_from_metadata(phase_data.get('metadata'))['position_key']
         
         start_time = dataset[0].get('image_timestamp', 0)
         
@@ -112,7 +114,7 @@ def main():
             time_since_motion = img_ts - start_time
             motion_str = f"Motion: {motion_direction}"
             time_str = f"Time since start: {time_since_motion:.2f} s"
-            pos_str = f"pos_pct before: {closest_before.get('pos_pct',0):.2f}, after: {closest_after.get('pos_pct',0):.2f}"
+            pos_str = f"{pos_key} before: {closest_before.get(pos_key,0):.2f}, after: {closest_after.get(pos_key,0):.2f}"
 
             font = cv2.FONT_HERSHEY_SIMPLEX
             cv2.putText(annotated_img, motion_str, (10, 30), font, 0.7, (0, 255, 0), 2, cv2.LINE_AA)
