@@ -8,11 +8,15 @@ import collections
 import zmq
 import numpy as np
 import copy
-import depthai as dai
+import yaml
 
 import stretch4_body.robot.robot_client as rc
-from stretch4_gripper_modeling_and_control.gripper_camera import get_device_port_by_product_name
+from stretch4_body.subsystem.cameras.adapters.luxonis_camera_adapter import LuxonisCameraAdapter
+from stretch4_body.subsystem.cameras.controllers.camera_pipeline_controller import RGBPipelineController
+from stretch4_body.subsystem.cameras.enums.rgb_camera import RGBCameras
+from stretch4_body.subsystem.cameras.models.camera_calibration import RGBCameraCalibration
 from stretch4_gripper_modeling_and_control import gripper_networking as gn
+from stretch4_gripper_modeling_and_control import calibration_utils as cu
 
 
 # ==============================================================================
@@ -88,6 +92,9 @@ def get_default_head_fps(resolution, compress):
 # ROBOT STATE POLLER
 # ==============================================================================
 
+GRIPPER_JOINTS = ('stretch_gripper', 'parallel_gripper')
+"""The end-of-arm keys a gripper can report under: SG4 and PG4."""
+
 class RobotStatePoller:
     """
     Background poller thread querying stretch4_body joint states at high rate (~500Hz).
@@ -109,10 +116,17 @@ class RobotStatePoller:
             self.robot.pull_status()
             st = self.robot.status
             eoa = st.get('end_of_arm', {})
-            gripper_st = eoa.get('stretch_gripper', {})
-            
-            # The stretch_gripper timestamp is a good pulse check for new lower-level samples
-            curr_ts = gripper_st.get('timestamp_pc', 0.0)
+            # Whichever gripper the robot has on: the stretch gripper (SG4) reports
+            # `pos_pct`, the parallel jaw gripper (PG4) `pos_mm`. Read off the
+            # status rather than the params, because the status is what the robot
+            # actually has fitted.
+            gripper_joint = next((name for name in GRIPPER_JOINTS if name in eoa), None)
+            gripper_st = eoa.get(gripper_joint, {}) if gripper_joint else {}
+
+            # The gripper's timestamp is a good pulse check for new lower-level
+            # samples. Without a gripper, wrist_yaw is on the same bus.
+            pulse_st = gripper_st or eoa.get('wrist_yaw', {})
+            curr_ts = pulse_st.get('timestamp_pc', 0.0)
             
             if self.last_ts is not None and curr_ts == self.last_ts:
                 # No new data update from lower level hardware
@@ -129,11 +143,17 @@ class RobotStatePoller:
             wrist_pitch = eoa.get('wrist_pitch', {})
             wrist_roll = eoa.get('wrist_roll', {})
 
+            gripper_data = {
+                'joint': gripper_joint,
+                'effort': gripper_st.get('effort', 0.0)
+            }
+            if gripper_joint == 'parallel_gripper':
+                gripper_data['pos_mm'] = gripper_st.get('pos_mm', 0.0)
+            else:
+                gripper_data['pos_pct'] = gripper_st.get('pos_pct', 0.0)
+
             data = {
-                'gripper': {
-                    'pos_pct': gripper_st.get('pos_pct', 0.0), 
-                    'effort': gripper_st.get('effort', 0.0)
-                },
+                'gripper': gripper_data,
                 'lift': {
                     'height': lift_st.get('pos', 0.0)
                 },
@@ -180,84 +200,84 @@ class RobotStatePoller:
 
 
 # ==============================================================================
-# CAMERA PIPELINES
+# CAMERA STREAMS
 # ==============================================================================
 
-class WristCameraPipeline:
-    """
-    Dedicated low-latency pipeline for the wrist-mounted Luxonis OAK-D Short Range camera.
-    Captures ONLY the requested single camera (left: CAM_B or right: CAM_C) to eliminate
-    unnecessary sensor capture, USB transfer, and ISP overhead.
-    """
-    def __init__(self, camera_name='right', device_id=None, fps=30, image_size=(640, 400), compress=True, oak_buffer_size=1):
-        self.camera_name = camera_name.lower()
-        if self.camera_name not in ['left', 'right']:
-            raise ValueError(f"Unsupported wrist camera side: {self.camera_name}. Must be 'left' or 'right'.")
-            
-        self.board_socket = dai.CameraBoardSocket.CAM_B if self.camera_name == 'left' else dai.CameraBoardSocket.CAM_C
-        self.fps = fps
-        self.image_size = image_size
-        self.compress = compress
-        self.oak_buffer_size = oak_buffer_size
-        
-        self.device_id = device_id
-        if not self.device_id:
-            self.device_id = get_device_port_by_product_name("OAK-D-SR", force_search=False)
-            
-        try:
-            self.device = dai.Device(maxUsbSpeed=dai.UsbSpeed.SUPER_PLUS, nameOrDeviceId=self.device_id)
-        except Exception as e:
-            print(f"Warning: Initial connection to wrist camera '{self.device_id}' failed ({e}). Performing active search...")
-            self.device_id = get_device_port_by_product_name("OAK-D-SR", force_search=True)
-            self.device = dai.Device(maxUsbSpeed=dai.UsbSpeed.SUPER_PLUS, nameOrDeviceId=self.device_id)
-            
-        self.pipeline = dai.Pipeline(defaultDevice=self.device)
-        self.pipeline.setXLinkChunkSize(0)
-        
-        cam_node = self.pipeline.create(dai.node.Camera)
-        cam_node.setSensorType(dai.CameraSensorType.COLOR)
-        cam_node.build(boardSocket=self.board_socket, sensorFps=self.fps)
-        cam_node.setNumFramesPools(isp=self.oak_buffer_size + 1, raw=self.oak_buffer_size + 1, imgmanip=self.oak_buffer_size + 1)
-        
-        out_node = cam_node.requestOutput(
-            size=self.image_size,
-            type=dai.ImgFrame.Type.NV12,
-            resizeMode=dai.ImgResizeMode.CROP,
-            enableUndistortion=False,
-        )
-        
-        if self.compress:
-            videoEnc = self.pipeline.create(dai.node.VideoEncoder)
-            videoEnc.setDefaultProfilePreset(self.fps, dai.VideoEncoderProperties.Profile.MJPEG)
-            videoEnc.setQuality(80)
-            videoEnc.setNumFramesPool(self.oak_buffer_size + 1)
-            out_node.link(videoEnc.input)
-            self.q_camera = videoEnc.bitstream.createOutputQueue(maxSize=self.oak_buffer_size, blocking=False)
-        else:
-            self.q_camera = out_node.createOutputQueue(maxSize=self.oak_buffer_size, blocking=False)
+WRIST_CAMERAS = {'left': RGBCameras.gripper_left, 'right': RGBCameras.gripper_right}
+HEAD_CAMERAS = {'left': RGBCameras.head_left, 'right': RGBCameras.head_right}
 
-    def start(self):
-        self.pipeline.start()
+
+def make_camera_config(camera_type, image_size, fps, compress, buffer_size, exposure_us=None, iso=None):
+    """
+    The stretch4_body configuration of camera_type, with the capture settings of this script.
+    image_size is (width, height). Passing exposure_us switches the camera to manual exposure.
+    """
+    overrides = {
+        'image_size': (image_size[1], image_size[0]),  # stretch4_body sizes are (height, width)
+        'fps': fps,
+        'is_compressed': compress,
+        'buffer_size': buffer_size,
+    }
+    if exposure_us is not None:
+        overrides.update(use_auto_exposure=False, exposure_time=exposure_us, iso=iso)
+    return camera_type.config_with(**overrides)
+
+
+def open_camera_controller(camera_type, configs):
+    """
+    Opens camera_type the way stretch4_body's stream_* functions do (raw frames: no rotation,
+    rectification or decoding), but keeps the controller they hide so that it can be stopped and
+    its device's factory calibration read.
+    """
+    return RGBPipelineController(
+        camera_type=camera_type,
+        recording_directory=None,
+        show_image_in=None,
+        is_rotate=False,
+        is_rectify=False,
+        is_crop=False,
+        ai_models_to_use=[],
+        detect_aruco_marker_size=None,
+        camera_configs=configs,
+    )
+
+
+def read_factory_intrinsics(device, camera_type, image_size):
+    """Returns camera matrix M and distortion coefficients D from the Luxonis device's factory calibration."""
+    board_socket = LuxonisCameraAdapter.get_depthai_camera_socket(camera_type)
+    calib = device.readCalibration()
+    M = np.array(calib.getCameraIntrinsics(board_socket, image_size[0], image_size[1]), dtype=np.float64)
+    D = np.array(calib.getDistortionCoefficients(board_socket), dtype=np.float64)
+    return M, D
+
+
+class WristCameraStream:
+    """
+    The wrist-mounted Luxonis OAK-D Short Range camera, through stretch4_body's camera stream API.
+    Captures ONLY the requested single camera (left: CAM_B or right: CAM_C) to eliminate
+    unnecessary sensor capture, USB transfer, and stereo depth overhead.
+    """
+    def __init__(self, camera_name='right', fps=30, image_size=(640, 400), compress=True, buffer_size=1,
+                 exposure_us=None, iso=None):
+        self.camera_name = camera_name.lower()
+        if self.camera_name not in WRIST_CAMERAS:
+            raise ValueError(f"Unsupported wrist camera side: {self.camera_name}. Must be 'left' or 'right'.")
+
+        self.camera_type = WRIST_CAMERAS[self.camera_name]
+        self.image_size = image_size
+        config = make_camera_config(self.camera_type, image_size, fps, compress, buffer_size, exposure_us, iso)
+        self.controller = open_camera_controller(self.camera_type, {self.camera_type: config})
+        self.frames = self.controller.get_frame(is_run_pipeline=False)
 
     def stop(self):
-        try:
-            if hasattr(self, 'pipeline') and self.pipeline is not None:
-                self.pipeline.stop()
-        except Exception:
-            pass
-        if self.device is not None:
-            self.device.close()
+        self.controller.stop()
 
     def get_intrinsics(self):
         """Returns camera matrix M and distortion coefficients D from factory calibration."""
-        if self.device is not None:
-            try:
-                calib = self.device.readCalibration()
-                M = np.array(calib.getCameraIntrinsics(self.board_socket, self.image_size[0], self.image_size[1]), dtype=np.float64)
-                D = np.array(calib.getDistortionCoefficients(self.board_socket), dtype=np.float64)
-                return M, D
-            except Exception as e:
-                print(f"Warning: could not read wrist camera factory calibration: {e}")
+        try:
+            return read_factory_intrinsics(self.controller.camera.device, self.camera_type, self.image_size)
+        except Exception as e:
+            print(f"Warning: could not read wrist camera factory calibration: {e}")
         return None, None
 
     def get_frame(self):
@@ -265,83 +285,50 @@ class WristCameraPipeline:
         Blocks until a frame is received from the wrist camera.
         Returns: (frame_data_or_cv, timestamp, seq_num)
         """
-        msg = self.q_camera.get()
-        if msg is None:
+        frame = next(self.frames, None)
+        if frame is None:
             return None, None, None
-        
-        if self.compress:
-            img = msg.getData()
-        else:
-            img = msg.getCvFrame()
-            
-        timestamp = msg.getTimestamp().total_seconds()
-        seq_num = msg.getSequenceNum()
-        return img, timestamp, seq_num
+        return frame.image, frame.timestamp, frame.frame_number
 
 
-class HeadCameraPipeline:
+class HeadCameraStream:
     """
-    Dedicated low-latency pipeline for the head-mounted Luxonis OAK-FFC 3P board.
-    Captures ONLY the requested single fisheye camera (left: CAM_C or right: CAM_B) to eliminate
-    unnecessary sensor capture, USB transfer, and ISP overhead.
-    Maintains a high-frequency background ring buffer to allow closest-in-time synchronization.
+    The head-mounted Luxonis OAK-FFC 3P board, through stretch4_body's camera stream API.
+    Captures ONLY the requested fisheye camera(s) (left: CAM_C, right: CAM_B) to eliminate
+    unnecessary sensor capture, USB transfer, and ISP overhead. Both fisheye cameras are
+    captured synced from the single device by passing camera_names=['left', 'right'].
+    Maintains a high-frequency background ring buffer per camera to allow closest-in-time synchronization.
     """
-    def __init__(self, camera_name='left', device_id=None, fps=30, image_size=(1280, 800), compress=True, oak_buffer_size=1):
-        self.camera_name = camera_name.lower()
-        if self.camera_name not in ['left', 'right']:
-            raise ValueError(f"Unsupported head camera side: {self.camera_name}. Must be 'left' or 'right'.")
-            
-        # Left fisheye camera is connected to CAM_C; Right fisheye camera is connected to CAM_B
-        self.board_socket = dai.CameraBoardSocket.CAM_C if self.camera_name == 'left' else dai.CameraBoardSocket.CAM_B
-        self.model_name = "head_left" if self.camera_name == 'left' else "head_right"
+    def __init__(self, camera_names=('left',), fps=30, image_size=(1280, 800), compress=True, buffer_size=1,
+                 exposure_us=None, iso=None):
+        if isinstance(camera_names, str):
+            camera_names = [camera_names]
+        self.camera_names = [name.lower() for name in camera_names]
+        for name in self.camera_names:
+            if name not in HEAD_CAMERAS:
+                raise ValueError(f"Unsupported head camera side: {name}. Must be 'left' or 'right'.")
+
+        self.camera_types = {name: HEAD_CAMERAS[name] for name in self.camera_names}
         self.fps = fps
         self.image_size = image_size
-        self.compress = compress
-        self.oak_buffer_size = oak_buffer_size
-        
-        self.device_id = device_id
-        if not self.device_id:
-            self.device_id = get_device_port_by_product_name("OAK-FFC-3P", force_search=False)
-            
-        try:
-            self.device = dai.Device(maxUsbSpeed=dai.UsbSpeed.SUPER_PLUS, nameOrDeviceId=self.device_id)
-        except Exception as e:
-            print(f"Warning: Initial connection to head camera '{self.device_id}' failed ({e}). Performing active search...")
-            self.device_id = get_device_port_by_product_name("OAK-FFC-3P", force_search=True)
-            self.device = dai.Device(maxUsbSpeed=dai.UsbSpeed.SUPER_PLUS, nameOrDeviceId=self.device_id)
-            
-        self.pipeline = dai.Pipeline(defaultDevice=self.device)
-        self.pipeline.setXLinkChunkSize(0)
-        
-        cam_node = self.pipeline.create(dai.node.Camera)
-        cam_node.setSensorType(dai.CameraSensorType.COLOR)
-        cam_node.build(boardSocket=self.board_socket, sensorFps=self.fps)
-        cam_node.setNumFramesPools(isp=self.oak_buffer_size + 1, raw=self.oak_buffer_size + 1, imgmanip=self.oak_buffer_size + 1)
-        
-        out_node = cam_node.requestOutput(
-            size=self.image_size,
-            type=dai.ImgFrame.Type.NV12,
-            resizeMode=dai.ImgResizeMode.CROP,
-            enableUndistortion=False,
-        )
-        
-        if self.compress:
-            videoEnc = self.pipeline.create(dai.node.VideoEncoder)
-            videoEnc.setDefaultProfilePreset(self.fps, dai.VideoEncoderProperties.Profile.MJPEG)
-            videoEnc.setQuality(80)
-            videoEnc.setNumFramesPool(self.oak_buffer_size + 1)
-            out_node.link(videoEnc.input)
-            self.q_camera = videoEnc.bitstream.createOutputQueue(maxSize=self.oak_buffer_size, blocking=False)
+        configs = {
+            camera_type: make_camera_config(camera_type, image_size, fps, compress, buffer_size, exposure_us, iso)
+            for camera_type in self.camera_types.values()
+        }
+
+        if len(self.camera_names) == 1:
+            self.controller = open_camera_controller(self.camera_types[self.camera_names[0]], configs)
+            self.frames = self.controller.get_frame(is_run_pipeline=False)
         else:
-            self.q_camera = out_node.createOutputQueue(maxSize=self.oak_buffer_size, blocking=False)
-            
+            self.controller = open_camera_controller(RGBCameras.head_left_right, configs)
+            self.frames = self.controller.get_frame_synced(is_run_pipeline=False)
+
         self.history_size = max(100, int(self.fps * 2)) # Buffer ~2 seconds worth of frames
-        self.history_buffer = collections.deque(maxlen=self.history_size)
+        self.history_buffers = {name: collections.deque(maxlen=self.history_size) for name in self.camera_names}
         self.lock = threading.Lock()
         self.running = False
 
     def start(self):
-        self.pipeline.start()
         self.running = True
         self.thread = threading.Thread(target=self._poll_loop)
         self.thread.daemon = True
@@ -349,57 +336,47 @@ class HeadCameraPipeline:
 
     def stop(self):
         self.running = False
+        # Stopping the controller also unblocks the poll thread if it is waiting for a frame.
+        self.controller.stop()
         if hasattr(self, 'thread'):
             self.thread.join(timeout=2.0)
-        try:
-            if hasattr(self, 'pipeline') and self.pipeline is not None:
-                self.pipeline.stop()
-        except Exception:
-            pass
-        if self.device is not None:
-            self.device.close()
 
     def _poll_loop(self):
-        """Background thread continuously draining non-blocking queue to prevent buffer bloat."""
-        while self.running:
-            msg = self.q_camera.tryGet()
-            if msg is not None:
-                if self.compress:
-                    img = msg.getData()
-                else:
-                    img = msg.getCvFrame()
-                    
-                timestamp = msg.getTimestamp().total_seconds()
-                seq_num = msg.getSequenceNum()
-                with self.lock:
-                    self.history_buffer.append((img, timestamp, seq_num))
-            else:
-                time.sleep(0.002)
-
-    def get_closest_frame(self, target_timestamp):
-        """Finds the frame in the ring buffer with timestamp closest to target_timestamp."""
-        with self.lock:
-            if not self.history_buffer:
-                return None, None, None
-            return min(self.history_buffer, key=lambda x: abs(x[1] - target_timestamp))
-
-    def get_intrinsics(self):
-        """Returns camera matrix M and distortion coefficients D (falling back to fleet calibration)."""
-        M, D = None, None
-        if self.device is not None:
-            try:
-                calib = self.device.readCalibration()
-                M = np.array(calib.getCameraIntrinsics(self.board_socket, self.image_size[0], self.image_size[1]), dtype=np.float64)
-                D = np.array(calib.getDistortionCoefficients(self.board_socket), dtype=np.float64)
-                return M, D
-            except Exception:
-                pass
-                
+        """Background thread continuously draining the camera stream to prevent buffer bloat."""
         try:
-            from stretch4_body.subsystem.cameras.models.camera_calibration import RGBCameraCalibration
-            from stretch4_body.subsystem.cameras import RGBCameras
+            for frame in self.frames:
+                if not self.running:
+                    break
+                if len(self.camera_names) == 1:
+                    frames = {self.camera_names[0]: frame}
+                else:
+                    frames = {'left': frame.left, 'right': frame.right}
+                with self.lock:
+                    for name, image_frame in frames.items():
+                        self.history_buffers[name].append((image_frame.image, image_frame.timestamp, image_frame.frame_number))
+        except Exception as e:
+            if self.running:
+                print(f"Head camera stream stopped: {e}")
+
+    def get_closest_frame(self, camera_name, target_timestamp):
+        """Finds the frame in camera_name's ring buffer with timestamp closest to target_timestamp."""
+        with self.lock:
+            history_buffer = self.history_buffers[camera_name]
+            if not history_buffer:
+                return None, None, None
+            return min(history_buffer, key=lambda x: abs(x[1] - target_timestamp))
+
+    def get_intrinsics(self, camera_name):
+        """Returns camera matrix M and distortion coefficients D (falling back to fleet calibration)."""
+        camera_type = self.camera_types[camera_name]
+        try:
+            return read_factory_intrinsics(self.controller.camera.device, camera_type, self.image_size)
+        except Exception:
+            pass
+
+        try:
             fleet_calib = RGBCameraCalibration.load_calibration_from_fleet_path(
-                camera_type=RGBCameras[self.model_name], is_flip_width_and_height=False
+                camera_type=camera_type, is_flip_width_and_height=False
             )
             if fleet_calib and fleet_calib.camera_matrix is not None:
                 M = np.array(fleet_calib.camera_matrix, dtype=np.float64)
@@ -413,7 +390,7 @@ class HeadCameraPipeline:
                 M[1, 2] *= scale_y
                 return M, D
         except Exception as ex:
-            print(f"Warning: could not load fleet calibration for {self.model_name}: {ex}")
+            print(f"Warning: could not load fleet calibration for {camera_type.name}: {ex}")
             
         return None, None
 
@@ -422,8 +399,28 @@ class HeadCameraPipeline:
 # MAIN BROADCAST LOOP
 # ==============================================================================
 
-def main(use_remote_computer, wrist_device_id, head_device_id, wrist_camera_side, head_camera_side,
-         wrist_image_size, head_image_size, wrist_compress, head_compress, wrist_fps, head_fps, oak_buffer_size):
+def load_camera_calibration(path):
+    """Loads the robot's camera calibration YAML, or returns None if it is unavailable."""
+    if path is None:
+        print("Warning: no camera calibration file found. Receivers will not get 'camera_calibration'.")
+        return None
+    try:
+        with open(path, 'r') as f:
+            calibration = yaml.safe_load(f)
+    except Exception as e:
+        print(f"Warning: could not load camera calibration '{path}': {e}")
+        return None
+    print(f"Sending camera calibration from {path} (cameras: {', '.join(calibration)})")
+    return calibration
+
+
+def describe_exposure(exposure_us, iso):
+    return 'auto' if exposure_us is None else f'manual {exposure_us} us, ISO {iso}'
+
+
+def main(use_remote_computer, wrist_camera_side, head_camera_sides,
+         wrist_image_size, head_image_size, wrist_compress, head_compress, wrist_fps, head_fps, oak_buffer_size,
+         camera_calibration_path=None, wrist_exposure_us=None, wrist_iso=None, head_exposure_us=None, head_iso=None):
     print("Starting Robot Client...")
     robot = rc.RobotClient()
     robot.startup()
@@ -435,26 +432,30 @@ def main(use_remote_computer, wrist_device_id, head_device_id, wrist_camera_side
 
     wrist_camera = None
     head_camera = None
+    wrist_exposure_text = describe_exposure(wrist_exposure_us, wrist_iso)
+    head_exposure_text = describe_exposure(head_exposure_us, head_iso)
     try:
-        print(f"Initializing Wrist Camera Pipeline (Camera: {wrist_camera_side}, Size: {wrist_image_size}, FPS: {wrist_fps}, Compress: {wrist_compress})...")
-        wrist_camera = WristCameraPipeline(
+        print(f"Initializing Wrist Camera Stream (Camera: {wrist_camera_side}, Size: {wrist_image_size}, FPS: {wrist_fps}, Compress: {wrist_compress}, Exposure: {wrist_exposure_text})...")
+        wrist_camera = WristCameraStream(
             camera_name=wrist_camera_side,
-            device_id=wrist_device_id,
             fps=wrist_fps,
             image_size=wrist_image_size,
             compress=wrist_compress,
-            oak_buffer_size=oak_buffer_size
+            buffer_size=oak_buffer_size,
+            exposure_us=wrist_exposure_us,
+            iso=wrist_iso
         )
-        wrist_camera.start()
 
-        print(f"Initializing Head Camera Pipeline (Camera: {head_camera_side}, Size: {head_image_size}, FPS: {head_fps}, Compress: {head_compress})...")
-        head_camera = HeadCameraPipeline(
-            camera_name=head_camera_side,
-            device_id=head_device_id,
+        head_cameras_text = ','.join(head_camera_sides)
+        print(f"Initializing Head Camera Stream (Camera: {head_cameras_text}, Size: {head_image_size}, FPS: {head_fps}, Compress: {head_compress}, Exposure: {head_exposure_text})...")
+        head_camera = HeadCameraStream(
+            camera_names=head_camera_sides,
             fps=head_fps,
             image_size=head_image_size,
             compress=head_compress,
-            oak_buffer_size=oak_buffer_size
+            buffer_size=oak_buffer_size,
+            exposure_us=head_exposure_us,
+            iso=head_iso
         )
         head_camera.start()
 
@@ -473,13 +474,20 @@ def main(use_remote_computer, wrist_device_id, head_device_id, wrist_camera_side
         gn.print_network_info()
 
         wrist_M, wrist_D = wrist_camera.get_intrinsics()
-        head_M, head_D = head_camera.get_intrinsics()
+        head_intrinsics = {side: head_camera.get_intrinsics(side) for side in head_camera_sides}
+        # The first requested head camera also goes out under the unprefixed
+        # head_* keys, so receivers expecting a single head camera keep working.
+        primary_head_side = head_camera_sides[0]
 
         # Sliding window for joint states: 1.0 second history (~500 samples at 500Hz)
         sliding_window = collections.deque(maxlen=500)
         robot_id = os.environ.get('HELLO_FLEET_ID')
 
-        print(f"\nBroadcasting synchronized wrist ({wrist_camera_side}) + head ({head_camera_side}) frames and joint states...")
+        # Sent with every message: receivers conflate to the latest message, so
+        # one sent only at startup could be missed.
+        camera_calibration = load_camera_calibration(camera_calibration_path)
+
+        print(f"\nBroadcasting synchronized wrist ({wrist_camera_side}) + head ({head_cameras_text}) frames and joint states...")
         print("Press Ctrl+C to stop.\n")
 
         while True:
@@ -494,8 +502,8 @@ def main(use_remote_computer, wrist_device_id, head_device_id, wrist_camera_side
             system_boot_epoch = time.time() - time.monotonic()
             sys_timestamp = system_boot_epoch + wrist_timestamp
 
-            # Retrieve closest frame from head camera ring buffer
-            head_img, head_timestamp, head_seq_num = head_camera.get_closest_frame(wrist_timestamp)
+            # Retrieve closest frame from each head camera's ring buffer
+            head_frames = {side: head_camera.get_closest_frame(side, wrist_timestamp) for side in head_camera_sides}
 
             new_history = poller.get_and_clear_history()
             sliding_window.extend(new_history)
@@ -519,13 +527,18 @@ def main(use_remote_computer, wrist_device_id, head_device_id, wrist_camera_side
             output_dict = {
                 'robot_id': robot_id,
                 'wrist_camera_side': wrist_camera_side,
-                'head_camera_side': head_camera_side,
+                'head_camera_side': primary_head_side,
+                'head_camera_sides': list(head_camera_sides),
                 'image_number': wrist_seq_num,
                 'camera_timestamp': wrist_timestamp,
                 'system_timestamp': sys_timestamp,
                 'joint_state_history': new_history,
                 'closest_joint_state': closest_joint_state,
             }
+
+            if camera_calibration is not None:
+                output_dict['camera_calibration'] = camera_calibration
+                output_dict['camera_calibration_path'] = camera_calibration_path
 
             if wrist_M is not None:
                 output_dict['wrist_camera_matrix'] = wrist_M
@@ -534,9 +547,14 @@ def main(use_remote_computer, wrist_device_id, head_device_id, wrist_camera_side
                 output_dict['camera_matrix'] = wrist_M
                 output_dict['distortion_coefficients'] = wrist_D
 
-            if head_M is not None:
-                output_dict['head_camera_matrix'] = head_M
-                output_dict['head_distortion_coefficients'] = head_D
+            for side, (head_M, head_D) in head_intrinsics.items():
+                if head_M is None:
+                    continue
+                output_dict[f'head_{side}_camera_matrix'] = head_M
+                output_dict[f'head_{side}_distortion_coefficients'] = head_D
+                if side == primary_head_side:
+                    output_dict['head_camera_matrix'] = head_M
+                    output_dict['head_distortion_coefficients'] = head_D
 
             # Add wrist image
             if wrist_compress:
@@ -548,16 +566,24 @@ def main(use_remote_computer, wrist_device_id, head_device_id, wrist_camera_side
                 # Backward compatibility key
                 output_dict['color_image'] = wrist_img
 
-            # Add head image
-            if head_img is not None:
-                output_dict['head_image_number'] = head_seq_num
-                output_dict['head_camera_timestamp'] = head_timestamp
-                output_dict['head_sync_offset_ms'] = (head_timestamp - wrist_timestamp) * 1000.0 if head_timestamp else 0.0
-
+            # Add head images
+            for side, (head_img, head_timestamp, head_seq_num) in head_frames.items():
+                if head_img is None:
+                    continue
+                head_fields = {
+                    'image_number': head_seq_num,
+                    'camera_timestamp': head_timestamp,
+                    'sync_offset_ms': (head_timestamp - wrist_timestamp) * 1000.0 if head_timestamp else 0.0,
+                }
                 if head_compress:
-                    output_dict['head_color_image_compressed'] = np.array(head_img)
+                    head_fields['color_image_compressed'] = np.array(head_img)
                 else:
-                    output_dict['head_color_image'] = head_img
+                    head_fields['color_image'] = head_img
+
+                for name, value in head_fields.items():
+                    output_dict[f'head_{side}_{name}'] = value
+                    if side == primary_head_side:
+                        output_dict[f'head_{name}'] = value
 
             socket.send_pyobj(output_dict)
 
@@ -587,33 +613,47 @@ if __name__ == '__main__':
     )
 
     parser.add_argument('-r', '--remote', action='store_true', help='Allow a remote computer to receive data. Configure gripper_networking.py first.')
-    parser.add_argument('--oak_buffer_size', type=int, default=1, help='Size of the internal camera queue on both Luxonis devices. Default 1 to minimize latency.')
+    parser.add_argument('--camera_calibration', type=str, default=None,
+                        help='Camera calibration YAML to send to receivers under "camera_calibration". Default:\n'
+                             '$HELLO_FLEET_PATH/$HELLO_FLEET_ID/calibration_cameras/calibration_rgb_head_camera.yaml')
+    parser.add_argument('--oak_buffer_size', type=int, default=1, help='Camera buffer size on both Luxonis devices (stretch4_body RGBCameraConfig.buffer_size). Default 1 to minimize latency.')
 
     # Wrist Camera Options
     wrist_group = parser.add_argument_group('Wrist Camera Options')
     wrist_group.add_argument('--wrist_camera', choices=['left', 'right'], default='right',
                              help="Wrist OAK-D SR camera side to capture (left: CAM_B, right: CAM_C). Default: 'right'.")
-    wrist_group.add_argument('--wrist_device', type=str, default=None,
-                             help="Device port/ID for the wrist OAK-D SR camera. If None, automatically detected.")
     wrist_group.add_argument('--wrist_resolution', '--resolution', dest='wrist_resolution', type=int, default=500,
                              help='Vertical resolution of the wrist camera image. Options: 400 (640x400), 500 (800x500), 600 (960x600), 640 (1024x640), 800 (1280x800).\n' + get_wrist_valid_combinations_text())
     wrist_group.add_argument('--wrist_fps', '--fps', dest='wrist_fps', type=int, default=None,
                              help='Framerate (FPS) for the wrist camera. If not specified, automatically selected based on resolution and compression.')
     wrist_group.add_argument('--disable_wrist_compression', '--disable_compression', dest='disable_wrist_compression', action='store_true',
                              help='Disable MJPEG compression for the wrist camera. Sends uncompressed NV12 frames.')
+    wrist_group.add_argument('--wrist_exposure_us', type=int, default=None,
+                             help='Manual exposure time in microseconds (1-33000) for the wrist camera, instead of\n'
+                                  'auto exposure. Lower it when bright objects saturate to white, e.g. start around\n'
+                                  '4000 and adjust. Must be shorter than the frame period (33333 us at 30 fps).')
+    wrist_group.add_argument('--wrist_iso', type=int, default=100,
+                             help='Sensor sensitivity (ISO 100-1600) used with --wrist_exposure_us. Raise it if the\n'
+                                  'image gets too dark at a short exposure. Default: 100.')
 
     # Head Camera Options
     head_group = parser.add_argument_group('Head Camera Options')
-    head_group.add_argument('--head_camera', choices=['left', 'right'], default='left',
-                            help="Head OAK-FFC 3P fisheye camera to capture (left: CAM_C, right: CAM_B). Default: 'left'.")
-    head_group.add_argument('--head_device', type=str, default=None,
-                            help="Device port/ID for the head OAK-FFC-3P camera. If None, automatically detected.")
+    head_group.add_argument('--head_camera', type=str, default='left',
+                            help="Head OAK-FFC 3P fisheye camera(s) to capture (left: CAM_C, right: CAM_B).\n"
+                                 "Use 'left,right' to send both. The first one listed is also sent under the\n"
+                                 "unprefixed head_* keys for single-camera receivers. Default: 'left'.")
     head_group.add_argument('--head_resolution', type=int, default=800,
                             help='Vertical resolution of the head fisheye camera. Options: 400 (640x400), 600 (960x600), 800 (1280x800), 1200 (1920x1200).\n' + get_head_valid_combinations_text())
     head_group.add_argument('--head_fps', type=int, default=None,
                             help='Framerate (FPS) for the head camera. If not specified, automatically selected based on resolution and compression (default: 30 fps).')
     head_group.add_argument('--disable_head_compression', action='store_true',
                             help='Disable MJPEG compression for the head camera. Sends uncompressed NV12 frames.')
+    head_group.add_argument('--head_exposure_us', type=int, default=None,
+                            help='Manual exposure time in microseconds (1-33000) for the head left/right fisheye\n'
+                                 'cameras, instead of auto exposure. Lower it when bright objects saturate to\n'
+                                 'white, e.g. start around 4000 and adjust. Must be shorter than the frame period.')
+    head_group.add_argument('--head_iso', type=int, default=100,
+                            help='Sensor sensitivity (ISO 100-1600) used with --head_exposure_us. Default: 100.')
 
     args = parser.parse_args()
 
@@ -631,6 +671,10 @@ if __name__ == '__main__':
     wrist_fps = args.wrist_fps if args.wrist_fps is not None else get_default_wrist_fps(args.wrist_resolution, wrist_compress)
 
     # Process Head Options
+    head_camera_sides = [side.strip().lower() for side in args.head_camera.split(',') if side.strip()]
+    if not head_camera_sides or any(side not in ('left', 'right') for side in head_camera_sides) or len(set(head_camera_sides)) != len(head_camera_sides):
+        print(f"Error: Invalid head camera '{args.head_camera}'. Use 'left', 'right', 'left,right', or 'right,left'.")
+        sys.exit(1)
     if args.head_resolution not in HEAD_RES_MAP:
         print(f"Error: Invalid head resolution '{args.head_resolution}'. Available options are:")
         for k, v in HEAD_RES_MAP.items():
@@ -640,17 +684,34 @@ if __name__ == '__main__':
     head_compress = not args.disable_head_compression
     head_fps = args.head_fps if args.head_fps is not None else get_default_head_fps(args.head_resolution, head_compress)
 
+    # Process Exposure Options
+    for name, exposure_us, iso, fps in (('wrist', args.wrist_exposure_us, args.wrist_iso, wrist_fps),
+                                        ('head', args.head_exposure_us, args.head_iso, head_fps)):
+        if exposure_us is None:
+            continue
+        if not 1 <= exposure_us <= 33000:
+            print(f"Error: Invalid {name} exposure '{exposure_us}' us. Must be between 1 and 33000.")
+            sys.exit(1)
+        if not 100 <= iso <= 1600:
+            print(f"Error: Invalid {name} ISO '{iso}'. Must be between 100 and 1600.")
+            sys.exit(1)
+        if exposure_us > 1e6 / fps:
+            print(f"Warning: a {name} exposure of {exposure_us} us is longer than a frame at {fps} fps; its frame rate will drop.")
+
     main(
         use_remote_computer=args.remote,
-        wrist_device_id=args.wrist_device,
-        head_device_id=args.head_device,
         wrist_camera_side=args.wrist_camera,
-        head_camera_side=args.head_camera,
+        head_camera_sides=head_camera_sides,
         wrist_image_size=wrist_image_size,
         head_image_size=head_image_size,
         wrist_compress=wrist_compress,
         head_compress=head_compress,
         wrist_fps=wrist_fps,
         head_fps=head_fps,
-        oak_buffer_size=args.oak_buffer_size
+        oak_buffer_size=args.oak_buffer_size,
+        camera_calibration_path=args.camera_calibration or cu.get_default_camera_calibration_path(),
+        wrist_exposure_us=args.wrist_exposure_us,
+        wrist_iso=args.wrist_iso,
+        head_exposure_us=args.head_exposure_us,
+        head_iso=args.head_iso
     )

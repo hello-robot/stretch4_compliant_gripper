@@ -61,8 +61,20 @@ def main():
     dt = 1.0 / hz
     rate = time.time()
     
-    gripper_close_pct = -60.0
-    gripper_open_pct = 60.0
+    # The gripper the robot has fitted: 'stretch_gripper' (SG4) takes unitless pct,
+    # 'parallel_gripper' (PJG/PG4) takes fingertip aperture in meters.
+    gripper_joint = accel_vel_dict['gripper_joint']
+    if gripper_joint == 'parallel_gripper':
+        from stretch4_body.utils.tool_metadata import ParallelGripperMetadata
+        pjg_low, pjg_high = ParallelGripperMetadata().command_range
+        # Scale SG4 pct (100 pct of travel) to the same fraction of PJG aperture travel
+        pct_to_gripper_units = (pjg_high - pjg_low) / 100.0
+    else:
+        pct_to_gripper_units = 1.0
+    print(f"Gripper joint: {gripper_joint}")
+
+    gripper_close_step = -60.0 * pct_to_gripper_units
+    gripper_open_step = 60.0 * pct_to_gripper_units
     
     # Store time to implement safety timeout
     last_cmd_time = time.time()
@@ -80,7 +92,7 @@ def main():
         last_move_to_targets = {
             'lift': None,
             'wrist_roll': None,
-            'stretch_gripper': None
+            'gripper': None
         }
 
         while True:
@@ -105,7 +117,7 @@ def main():
                 last_move_to_targets = {
                     'lift': None,
                     'wrist_roll': None,
-                    'stretch_gripper': None
+                    'gripper': None
                 }
             
             if not args.direct:
@@ -148,32 +160,38 @@ def main():
             grip_val = cmd.get('grip')
             if isinstance(grip_val, dict):
                 g_disp = grip_val.get('pos_pct_disp')
-                g_pos = grip_val.get('pos_pct')
+                if g_disp is not None:
+                    g_disp *= pct_to_gripper_units
+                if gripper_joint == 'parallel_gripper':
+                    # SG4 absolute pct has no PJG equivalent: absolute PJG targets come as aperture in meters
+                    g_pos = grip_val.get('pos_m')
+                else:
+                    g_pos = grip_val.get('pos_pct')
                 g_action = grip_val.get('action')
                 g_vel = grip_val.get('speed', vel_grip)
                 g_acc = grip_val.get('accel', acc_grip)
                 
                 if g_disp is not None:
-                    robot.end_of_arm.move_by('stretch_gripper', g_disp, g_vel, g_acc)
-                    last_move_to_targets['stretch_gripper'] = None
+                    robot.end_of_arm.move_by(gripper_joint, g_disp, g_vel, g_acc)
+                    last_move_to_targets['gripper'] = None
                 elif g_pos is not None:
-                    if last_move_to_targets['stretch_gripper'] != g_pos:
-                        robot.end_of_arm.move_to('stretch_gripper', g_pos, g_vel, g_acc)
-                        last_move_to_targets['stretch_gripper'] = g_pos
+                    if last_move_to_targets['gripper'] != g_pos:
+                        robot.end_of_arm.move_to(gripper_joint, g_pos, g_vel, g_acc)
+                        last_move_to_targets['gripper'] = g_pos
                 elif g_action == "OPEN":
-                    robot.end_of_arm.move_by('stretch_gripper', gripper_open_pct, g_vel, g_acc)
-                    last_move_to_targets['stretch_gripper'] = None
+                    robot.end_of_arm.move_by(gripper_joint, gripper_open_step, g_vel, g_acc)
+                    last_move_to_targets['gripper'] = None
                 elif g_action == "CLOSE":
-                    robot.end_of_arm.move_by('stretch_gripper', gripper_close_pct, g_vel, g_acc)
-                    last_move_to_targets['stretch_gripper'] = None
+                    robot.end_of_arm.move_by(gripper_joint, gripper_close_step, g_vel, g_acc)
+                    last_move_to_targets['gripper'] = None
                 cmd['grip'] = None
             elif grip_val == "OPEN":
-                robot.end_of_arm.move_by('stretch_gripper', gripper_open_pct, vel_grip, acc_grip)
-                last_move_to_targets['stretch_gripper'] = None
+                robot.end_of_arm.move_by(gripper_joint, gripper_open_step, vel_grip, acc_grip)
+                last_move_to_targets['gripper'] = None
                 cmd['grip'] = None
             elif grip_val == "CLOSE":
-                robot.end_of_arm.move_by('stretch_gripper', gripper_close_pct, vel_grip, acc_grip)
-                last_move_to_targets['stretch_gripper'] = None
+                robot.end_of_arm.move_by(gripper_joint, gripper_close_step, vel_grip, acc_grip)
+                last_move_to_targets['gripper'] = None
                 cmd['grip'] = None
 
             active_pos_cmds = set()
